@@ -28,6 +28,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Numerical/Functions.h"
 #include "Core/Numerical/Projection.h"
@@ -48,7 +49,6 @@
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Setup.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -66,9 +66,10 @@ namespace nodalderivatives {
 
 /// The configurations whose chain this compares: not those of the anelastic solver, which keeps its
 /// own chain, with the relaxation in tensors of its own; there is no single derivative to compare
-/// there.
+/// there. Nor those of the nonlinear solver, whose operators belong to the state of the step.
 template <typename Cfg>
-struct FormsDerivativeChain : std::bool_constant<Cfg::Solver != SolverType::LinearCKAnelastic> {};
+struct FormsDerivativeChain : std::bool_constant<Cfg::Solver != SolverType::LinearCKAnelastic &&
+                                                 Cfg::Solver != SolverType::NonLinearCK> {};
 
 /// Whether a kernel reads the source term as one matrix of the cell (ET), where the build carries
 /// it that way.
@@ -209,28 +210,29 @@ void compareChain(const std::vector<MaterialT>& materials,
 
   DerivativeT krnl{};
   krnl.bindGlobals(seissol::Pool<Cfg>::host());
-  kernels::bindStarOperands<Cfg>(krnl, localIntegration);
-  kernels::bindSourceOperands(krnl, localIntegration);
   // a kernel that reads the source term as one matrix reads the one of the material of the cell,
   // which is one material for the cell there
   // (written there only) NOLINTNEXTLINE(misc-const-correctness)
-  alignas(Alignment) std::array<real, tensor::ET<Cfg>::size()> sourceMatrix{};
+  alignas(Alignment) std::array<real, zeroGuard(kernels::size<tensor::ET<Cfg>>())> sourceMatrix{};
   if constexpr (TakesSourceMatrix<DerivativeT>::value) {
     auto sourceView = init::ET<Cfg>::view::create(sourceMatrix.data());
     seissol::model::getTransposedSourceCoefficientTensor<Cfg>(materials[0], sourceView);
-    krnl.ET = sourceMatrix.data();
   }
-  krnl.dQ(0) = dofs.data();
-  for (std::size_t k = 1; k < Derivatives; ++k) {
-    krnl.dQ(k) = derivatives.data() + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, k);
-  }
-  krnl.I = integrated.data();
-  for (std::size_t k = 0; k < Derivatives; ++k) {
-    krnl.power(k) = powers[k];
-  }
-  // where the build forms the volume term of the corrector in the chain, the chain writes it too
   kernels::LocalTmp<Cfg> tmp(0.0);
-  bindVolumeFused(krnl, tmp);
+  kernels::bindOperands<Cfg>(
+      krnl,
+      kernels::operand<tensor::ET>(sourceMatrix.data()),
+      kernels::heldBy(localIntegration),
+      kernels::operand<tensor::dQ>([&](std::size_t order) {
+        return order == 0
+                   ? dofs.data()
+                   : derivatives.data() + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, order);
+      }),
+      kernels::operand<tensor::I>(integrated.data()),
+      kernels::operand<tensor::power>(powers),
+      // where the build forms the volume term of the corrector in the chain, the chain writes it
+      // too
+      kernels::operand<tensor::volumeFused>(tmp.volumeFused));
   krnl.execute();
 
   // Where the operator is one per cell, that volume term is the strong form, the time integral of
@@ -243,8 +245,9 @@ void compareChain(const std::vector<MaterialT>& materials,
   if constexpr (HandsOnTaylorVolume) {
     kernel::volume<Cfg> volume{};
     volume.bindGlobals(seissol::Pool<Cfg>::host());
-    volume.Q = volumeTerm.data();
-    bindVolumeFused(volume, tmp);
+    kernels::bindOperands<Cfg>(volume,
+                               kernels::operand<tensor::Q>(volumeTerm.data()),
+                               kernels::operand<tensor::volumeFused>(tmp.volumeFused));
     volume.execute();
   }
 

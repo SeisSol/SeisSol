@@ -22,6 +22,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Operands.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Setup/FaultFlux.h"
 #include "Features/DynamicRupture/Typedefs.h"
@@ -32,13 +33,13 @@
 #include "TestConfigs.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/FaceTraces.h"
 #include "WavePropagation/Physics/MaterialBuilders.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/WeightApplication.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/FaultFluxLayout.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -232,9 +233,10 @@ void lift(const Real<Cfg>* stored,
           unsigned relation) {
   dynamicRupture::kernel::nodalFlux<Cfg> krnl{};
   krnl.bindGlobals(seissol::Pool<Cfg>::host());
-  kernels::bindFaultFluxOperands<Cfg>(krnl, stored);
-  krnl.QInterpolated = imposed;
-  weightadjusted::Lifted<Cfg>::bind(krnl, target);
+  kernels::bindOperands<Cfg>(krnl,
+                             liftTarget<Cfg>(target),
+                             kernels::operand<tensor::QInterpolated>(imposed),
+                             kernels::laidOutAs<kernels::FaultFluxLayout<Cfg>>(stored));
   krnl.execute(side, relation);
 }
 
@@ -450,32 +452,36 @@ void weightAdjustedSameWhereConstant() {
 
 } // namespace faultflux
 
-TEST_CASE_TEMPLATE("The lift of a fault face is the flux of its normal" *
-                       doctest::test_suite("dynamicrupture"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("The lift of a fault face is the flux of its normal" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          FaultLiftNormalFlux) {
   faultflux::liftIsNormalFlux<Cfg>();
 }
+TEST_CASE_TEMPLATE_APPLY(FaultLiftNormalFlux, LinearDynamicRuptureConfigs);
 
-TEST_CASE_TEMPLATE("Pointwise fault lift against the matrix form" *
-                       doctest::test_suite("dynamicrupture"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("Pointwise fault lift against the matrix form" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          FaultLiftPointwise) {
   // a face carries its lift per point only in a build of one configuration (NodalFaultFlux)
   if constexpr (NodalFaultFlux<Cfg>) {
     faultflux::pointwiseAgainstMatrix<Cfg>();
   }
 }
+TEST_CASE_TEMPLATE_APPLY(FaultLiftPointwise, LinearDynamicRuptureConfigs);
 
-TEST_CASE_TEMPLATE("A weight-adjusted fault side lifts what a plain one does where the material "
-                   "does not vary" *
-                       doctest::test_suite("dynamicrupture"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE(
+    "A weight-adjusted fault side lifts what a plain one does where the material "
+    "does not vary" *
+        doctest::test_suite("dynamicrupture"),
+    Cfg,
+    FaultLiftWeightAdjusted) {
   if constexpr (WeightAdjustable<Cfg> && NodalFaultFlux<Cfg>) {
     faultflux::weightAdjustedSameWhereConstant<Cfg>();
   }
 }
+TEST_CASE_TEMPLATE_APPLY(FaultLiftWeightAdjusted, LinearDynamicRuptureConfigs);
 
 } // namespace seissol::unit_test
 

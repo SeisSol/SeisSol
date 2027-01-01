@@ -367,7 +367,7 @@ void KernelBench<Cfg>::runNeighbor() {
                                                       traceBuffers,
                                                       neighborTraces);
 
-      neighborKernel_.computeNeighborsIntegral(local, neighborTraces, nullptr);
+      neighborKernel_.computeNeighborsIntegral(local, neighborTraces, nullptr, Timestep);
     }
     LIKWID_MARKER_STOP("neighboring");
   }
@@ -498,9 +498,9 @@ void KernelBench<Cfg>::runNeighborDevice() {
   kernels::TimeCommon<Cfg>::computeBatchedNeighborTraces(
       timeKernel_, timeCoeffs, dataTable, runtime_);
 
-  const auto key = initializer::GraphKey(ComputeGraphType::NeighborIntegral);
+  const auto key = initializer::GraphKey(ComputeGraphType::NeighborIntegral, Timestep);
   runtime_.runGraph(key, layer, [&](auto& runtime) {
-    neighborKernel_.computeBatchedNeighborsIntegral(dataTable, runtime);
+    neighborKernel_.computeBatchedNeighborsIntegral(dataTable, runtime, Timestep);
   });
 #endif
 }

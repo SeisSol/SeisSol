@@ -26,6 +26,17 @@ struct LocalTmp {
   alignas(Alignment) real timeIntegratedAne[zeroGuard(kernels::size<tensor::Iane<Cfg>>())]{};
   // the volume term of the corrector, where the predictor of the same cell forms it
   alignas(Alignment) real volumeFused[zeroGuard(kernels::size<tensor::volumeFused<Cfg>>())]{};
+  /// Time-integrated source of the quantities that carry no flux (NonLinearCK). It is produced by
+  /// the predictor and consumed by the corrector of the same cell in the same timestep, and no
+  /// neighbour ever asks for it.
+  alignas(Alignment) real sourceIntegral[zeroGuard(kernels::size<tensor::sourceI<Cfg>>())]{};
+  /// What the nodes of a cell gain in the step beyond that, where each of them stops on its own
+  /// (LTS::InternalDeviation): made by the predictor and added by the corrector alike.
+  alignas(Alignment) real deviationIntegral[zeroGuard(kernels::size<tensor::deviationI<Cfg>>())]{};
+  /// What the derivative recursion transports by, for one cell and one step (NonLinearCK).
+  /// Assembled by the predictor and consumed by the recursion right after, so it never outlives the
+  /// call and no cluster can read another's.
+  alignas(Alignment) real transport[3][zeroGuard(kernels::size<tensor::transport<Cfg>>(0))]{};
   GravitationalFreeSurfaceBc<Cfg> gravitationalFreeSurfaceBc;
   /// per face of a free surface with gravity, its displacement along the normal at the nodes,
   /// integrated over the time step (not an average)

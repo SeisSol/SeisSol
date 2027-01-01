@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The free surface of a damaged solid at the plane x = const, stated in the global
+# coordinates: along a curved face, whose normal turns, it is none.
+!ConstantMap
+map:
+  map_eps_xx_eps_xx: -1.0
+  map_eps_xy_eps_xy: -1.0
+  map_eps_xz_eps_xz: -1.0

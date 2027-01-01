@@ -183,7 +183,7 @@ void timestepsOfConfig(const CellToVertexArray& cellsOfConfig,
       double thickness = 1.0;
       if (cellsOfConfig.elementTransform) {
         const auto transform = cellsOfConfig.elementTransform(i);
-        if constexpr (Curvilinear<Cfg>) {
+        if constexpr (MayBeCurved<Cfg>) {
           if (seissol::geometry::isCurved(*transform, vertices)) {
             if (timestep.curved[cells[i]] == 0) {
               ++report.curved;
@@ -343,7 +343,7 @@ GlobalTimestep computeTimesteps(const CellToVertexArray& cellToVertex,
   timestep.globalMinTimeStep = seissol::Mpi::mpi.allreduce(localMinTimestep, MPI_MIN);
   timestep.globalMaxTimeStep = seissol::Mpi::mpi.allreduce(localMaxTimestep, MPI_MAX);
 
-  if constexpr (AnyCurvilinear) {
+  if constexpr (AnyMayBeCurved) {
     const auto globalCurved = seissol::Mpi::mpi.allreduce(report.curved, MPI_SUM);
     logInfo() << globalCurved
               << "cells are curved: they are weight-adjusted with their Jacobian determinant and "

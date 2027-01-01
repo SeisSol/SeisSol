@@ -36,14 +36,19 @@ struct OperatorLayout {
   static constexpr bool FactoredStar = Cfg::FactoredStar && Tables::SolverNumCoefficients > 0;
 
   /// How many scalars the operator of a cell is linear in. The generator states it, since this is
-  /// needed where a solver's declaration cannot be instantiated; StarOperands.h checks the two
+  /// needed where a solver's declaration cannot be instantiated; MaterialOperators.h checks the two
   /// against each other.
   static constexpr std::size_t StarCoefficientCount = Tables::SolverNumCoefficients;
 
+  /// Whether the solver reads the material of a cell at the points it is sampled at, one set of its
+  /// parameters per point, rather than the coefficients of a factored operator there (a damaged
+  /// material, whose step evaluates its response at the points).
+  static constexpr bool NodalParameters = Cfg::MaterialNodal && Tables::NodalParameters;
+
   /// Whether the material varies inside a cell, so that a cell carries one coefficient per sample
   /// point rather than one for itself. It needs the factored star, since the coefficients are what
-  /// varies.
-  static constexpr bool NodalMaterial = Cfg::MaterialNodal && FactoredStar;
+  /// varies, or a solver that reads its parameters per point (NodalParameters).
+  static constexpr bool NodalMaterial = Cfg::MaterialNodal && (FactoredStar || NodalParameters);
 
   /// How many samples of the material a cell carries. One, where it does not vary inside the cell.
   static constexpr std::size_t MaterialSampleCount = Tables::MaterialSampleCount;
@@ -75,14 +80,16 @@ struct OperatorLayout {
   /// may be curved, whose faces have a frame of their own at every point -- in the interface
   /// variables of the face at its points (InterfaceFlux; model::InterfaceVariables): the normal and
   /// one matrix there, in global coordinates. A face lifts such a flux without material, so every
-  /// cell of such a configuration is weight-adjusted (see WeightAdjustable).
-  static constexpr bool NodalFlux = NodalMaterial && FluxCoefficientCount > 0;
-  static constexpr bool InterfaceFlux = NodalMaterial && !NodalFlux;
+  /// cell of such a configuration is weight-adjusted (see WeightAdjustable). A solver that reads
+  /// its parameters per point does neither: it builds the flux of a face from a table of its own
+  /// (kernels::FluxSolverFromTable), from the material of the cell.
+  static constexpr bool NodalFlux = NodalMaterial && FluxCoefficientCount > 0 && !NodalParameters;
+  static constexpr bool InterfaceFlux = NodalMaterial && !NodalFlux && !NodalParameters;
 
   /// How many interface variables like a traction, and as many like a velocity, a cell has at a
   /// point of a face. Every configuration whose material varies inside a cell has them, since a
-  /// face towards a medium of another kind takes them whatever the others do (see
-  /// kernels::CoupledCorrectors).
+  /// face towards a medium of another kind takes them whatever the others do, and so does every one
+  /// of a damaged material (see kernels::CoupledCorrectors).
   static constexpr std::size_t InterfacePairs = Tables::InterfacePairs;
   static constexpr std::size_t InterfaceVariableCount = 2 * InterfacePairs;
 
@@ -103,7 +110,30 @@ struct OperatorLayout {
   /// mesh decides (see geometry::MeshReader::geometryOrder). Every cell of such a configuration
   /// takes the form of a curved one, which on a straight-sided cell is the one it would have
   /// otherwise.
-  static constexpr bool Curvilinear = Cfg::Curvilinear && NodalMaterial;
+  static constexpr bool Curvilinear = Cfg::Curvilinear && NodalMaterial && !NodalParameters;
+
+  /// Whether a cell of a solver that reads its parameters per point (NodalParameters: a damaged
+  /// material) may be curved. It carries its metric at the points its step evaluates the response
+  /// at, which its recursion and its volume term apply there, and a face its normal and its scale
+  /// at the points its flux is integrated at; the cell is weight-adjusted with its Jacobian
+  /// determinant (see the codegen damage.py, _configureCurved). Of the scheme of Curvilinear, only
+  /// the fault applies to it: a fault face carries its rotation per point, and the lift per point
+  /// of PointwiseFaultFlux; no split volume term, and the fault subtracts nothing of the cell's own
+  /// trace (FaultSubtractsOwnTrace), as the cell's corrector skips a fault face anyway.
+  static constexpr bool CurvedParameters = Cfg::Curvilinear && NodalParameters;
+
+  /// Whether a cell of the configuration may be curved, either way: what the mesh, the time step
+  /// and the outputs ask, which take a cell through its map wherever it is curved. A fault face
+  /// then carries its rotation into the coordinates of the fault and back at each of its points,
+  /// and its surface Jacobian there.
+  static constexpr bool MayBeCurved = Curvilinear || CurvedParameters;
+
+  /// How many scalars the lift of a fault face reads at each of its points, and whether it does:
+  /// those of NodalFaultFlux, or, for a damaged cell that may be curved, the scale of a point for
+  /// the velocity and the same over the density for the traction (see the codegen damage.py,
+  /// pointwiseFaultFlux). The face then stores its rotation and those scalars (FaultFluxLayout).
+  static constexpr std::size_t PointwiseFaultFluxCount = Tables::PointwiseFaultFluxNumCoefficients;
+  static constexpr bool PointwiseFaultFlux = NodalMaterial && PointwiseFaultFluxCount > 0;
 
   /// Whether a cell can lift its fluxes without material and apply the inverse weight of its
   /// medium at the sample points afterwards: weight-adjusted DG (Chan, Hewett and Warburton 2017).
@@ -141,12 +171,17 @@ struct OperatorLayout {
   static_assert(Tables::InterfaceFlux == InterfaceFlux,
                 "The configuration and its generated code disagree about how a face carries its "
                 "flux.");
-  static_assert(!Cfg::Curvilinear || InterfaceFlux,
+  static_assert(!Curvilinear || InterfaceFlux,
                 "A curved face applies its flux in its interface variables, which this "
                 "configuration does not.");
-  static_assert(!Cfg::Curvilinear || NodalFaultFlux,
+  static_assert(!Cfg::Curvilinear || MayBeCurved,
+                "A curved cell takes its operator at its samples, which this configuration does "
+                "not.");
+  static_assert(!Cfg::Curvilinear || PointwiseFaultFlux,
                 "A curved fault face applies its lift at its points, which this configuration "
                 "does not.");
+  static_assert(!NodalFaultFlux || PointwiseFaultFluxCount == FaultFluxCoefficientCount,
+                "A lift per point of the scalars of the fault normal reads those scalars.");
   static_assert(!InterfaceFlux || WeightAdjustable,
                 "A face with its flux in its interface variables lifts it without material, which "
                 "needs a medium that states its weight.");
@@ -158,6 +193,8 @@ template <typename Cfg>
 inline constexpr std::size_t StarCoefficientCount = OperatorLayout<Cfg>::StarCoefficientCount;
 template <typename Cfg>
 inline constexpr bool NodalMaterial = OperatorLayout<Cfg>::NodalMaterial;
+template <typename Cfg>
+inline constexpr bool NodalParameters = OperatorLayout<Cfg>::NodalParameters;
 template <typename Cfg>
 inline constexpr std::size_t MaterialSampleCount = OperatorLayout<Cfg>::MaterialSampleCount;
 template <typename Cfg>
@@ -192,6 +229,14 @@ inline constexpr bool NodalFaultFlux = OperatorLayout<Cfg>::NodalFaultFlux;
 template <typename Cfg>
 inline constexpr bool Curvilinear = OperatorLayout<Cfg>::Curvilinear;
 template <typename Cfg>
+inline constexpr bool CurvedParameters = OperatorLayout<Cfg>::CurvedParameters;
+template <typename Cfg>
+inline constexpr bool MayBeCurved = OperatorLayout<Cfg>::MayBeCurved;
+template <typename Cfg>
+inline constexpr std::size_t PointwiseFaultFluxCount = OperatorLayout<Cfg>::PointwiseFaultFluxCount;
+template <typename Cfg>
+inline constexpr bool PointwiseFaultFlux = OperatorLayout<Cfg>::PointwiseFaultFlux;
+template <typename Cfg>
 inline constexpr bool WeightAdjustable = OperatorLayout<Cfg>::WeightAdjustable;
 template <typename Cfg>
 inline constexpr bool AlwaysWeightAdjusted = OperatorLayout<Cfg>::AlwaysWeightAdjusted;
@@ -214,10 +259,20 @@ template <typename Cfg>
 struct IsCurvilinear {
   static constexpr bool Value = OperatorLayout<Cfg>::Curvilinear;
 };
+/// OperatorLayout::MayBeCurved, as anyConfiguration() takes a property
+template <typename Cfg>
+struct IsMayBeCurved {
+  static constexpr bool Value = OperatorLayout<Cfg>::MayBeCurved;
+};
 /// OperatorLayout::NodalMaterial, as anyConfiguration() takes a property
 template <typename Cfg>
 struct IsNodalMaterial {
   static constexpr bool Value = OperatorLayout<Cfg>::NodalMaterial;
+};
+/// OperatorLayout::NodalParameters, as anyConfiguration() takes a property
+template <typename Cfg>
+struct IsNodalParameters {
+  static constexpr bool Value = OperatorLayout<Cfg>::NodalParameters;
 };
 /// OperatorLayout::WeightAdjustable, as anyConfiguration() takes a property
 template <typename Cfg>
@@ -229,8 +284,13 @@ struct IsWeightAdjustable {
 /// Whether a cell of some configuration of the build may be curved, its material vary inside it,
 /// or it be weight-adjusted.
 inline constexpr bool AnyCurvilinear = anyConfiguration<operator_layout_detail::IsCurvilinear>();
+/// Whether a cell of some configuration of the build may be curved, in the scheme of Curvilinear
+/// or as one that reads its parameters per point (CurvedParameters).
+inline constexpr bool AnyMayBeCurved = anyConfiguration<operator_layout_detail::IsMayBeCurved>();
 inline constexpr bool AnyNodalMaterial =
     anyConfiguration<operator_layout_detail::IsNodalMaterial>();
+inline constexpr bool AnyNodalParameters =
+    anyConfiguration<operator_layout_detail::IsNodalParameters>();
 inline constexpr bool AnyWeightAdjustable =
     anyConfiguration<operator_layout_detail::IsWeightAdjustable>();
 

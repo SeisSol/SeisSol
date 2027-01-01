@@ -32,6 +32,7 @@
 #include "Core/Geometry/CellTransform.h"
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/IsoparametricTransform.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Numerical/BasisFunction.h"
 #include "Core/Numerical/Quadrature.h"
@@ -455,8 +456,9 @@ void fluxOfAffineCondition() {
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 rng(20261226);
   const BoundaryCell<Cfg> cell(rng);
+  // (`constantPart`: what the kernel of the condition reads for its constant part)
   const auto requireFlux =
-      [&](std::size_t side, const WeightT<Cfg>& weight, const auto& prototype) {
+      [&](std::size_t side, const WeightT<Cfg>& weight, auto krnl, const auto&... constantPart) {
         const auto condition = randomCondition<Cfg>(BoundaryFrame::Global, rng);
         alignas(ExteriorState<Cfg>) ExteriorState<Cfg> exterior{};
         initializer::ExteriorFace<Cfg>::set(cell.face(side), condition, exterior);
@@ -464,13 +466,13 @@ void fluxOfAffineCondition() {
         alignas(Alignment) FaceTraceT<Cfg> outside{};
         traceOutside<Cfg>(condition, weight, own, side, outside);
         cell.requireSameFlux(side, outside, [&](real* target) {
-          auto krnl = prototype;
           krnl.bindGlobals(seissol::Pool<Cfg>::host());
-          bindLiftTarget(krnl, target);
-          krnl.faceTrace = own.data();
-          krnl.exteriorMap = exterior.map;
-          krnl.exteriorOffset = exterior.offset;
-          kernels::bindInterfaceOperands(krnl, cell.local, side);
+          kernels::bindOperands<Cfg>(krnl,
+                                     constantPart...,
+                                     liftTarget<Cfg>(target),
+                                     kernels::operand<tensor::faceTrace>(own.data()),
+                                     kernels::heldBy(exterior),
+                                     kernels::heldBy(cell.local, side));
           krnl.execute(side);
         });
       };
@@ -480,9 +482,10 @@ void fluxOfAffineCondition() {
   const real density = 1027;
   const auto nodes = surfaceNodes<Cfg>();
   for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
-    kernel::dirichletFlux<Cfg> dirichlet{};
-    dirichlet.dt = Interval;
-    requireFlux(side, constantWeight<Cfg>(Interval), dirichlet);
+    requireFlux(side,
+                constantWeight<Cfg>(Interval),
+                kernel::dirichletFlux<Cfg>{},
+                kernels::operand<tensor::dt>(Interval));
 
     // the displacement at the nodes of the face with the pressure `weight`
     const auto weight = randomWeight<Cfg>(rng);
@@ -498,11 +501,12 @@ void fluxOfAffineCondition() {
             basis.evalWithCoeffs(weight.col(sim).data()) / (TwiceGravity * density));
       }
     }
-    kernel::fsgFlux<Cfg> gravity{};
-    gravity.g2m = TwiceGravity;
-    gravity.rho = &density;
-    gravity.averageNormalDisplacement = average.data();
-    requireFlux(side, weight, gravity);
+    requireFlux(side,
+                weight,
+                kernel::fsgFlux<Cfg>{},
+                kernels::operand<tensor::g2m>(TwiceGravity),
+                kernels::operand<tensor::rho>(&density),
+                kernels::operand<tensor::averageNormalDisplacement>(average.data()));
   }
 }
 
@@ -545,9 +549,10 @@ void fluxOfPrescribedState() {
     cell.requireSameFlux(side, outside, [&](real* target) {
       kernel::localFluxNodal<Cfg> krnl{};
       krnl.bindGlobals(seissol::Pool<Cfg>::host());
-      bindLiftTarget(krnl, target);
-      krnl.INodal = state.data();
-      kernels::bindInterfaceOperands(krnl, cell.local, side);
+      kernels::bindOperands<Cfg>(krnl,
+                                 liftTarget<Cfg>(target),
+                                 kernels::operand<tensor::INodal>(state.data()),
+                                 kernels::heldBy(cell.local, side));
       krnl.execute(side);
     });
   }

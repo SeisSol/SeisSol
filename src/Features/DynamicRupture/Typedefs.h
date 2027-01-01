@@ -13,16 +13,20 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
 #include "Core/Common/Marker.h"
+#include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
 #include "Core/IO/Datatype/Datatype.h"
 #include "Core/IO/Datatype/Inference.h"
+#include "Core/Kernels/OperandOf.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Physics/damage/FaultImpedance.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 namespace seissol::dr {
@@ -224,6 +228,15 @@ struct ThreadPointValue {
 };
 
 /**
+ * Whether the Riemann problem at a fault of the configuration `Cfg` belongs to a point of a face
+ * and an instant: where the moduli a wave sees follow the state rather than the material (a damaged
+ * solid), the fault forms the impedance where it has the state, at every point and in every
+ * timestep (see model::damage::nodalAdmittance), and keeps nothing of it between timesteps.
+ */
+template <typename Cfg>
+constexpr bool NodalImpedance = Cfg::MaterialType == model::MaterialType::Damage;
+
+/**
  * Whether the traction on a fault of the configuration `Cfg` has the pore pressure as a fourth
  * component, after the normal and the two tangential ones.
  */
@@ -238,13 +251,111 @@ constexpr std::uint32_t TractionCount = PorousFault<Cfg> ? 4 : 3;
 /**
  * Whether the impedance of a fault of the configuration `Cfg` couples the fault-normal and the two
  * tangential directions. An anisotropic solid couples them, and a fault that computes as one of a
- * porous medium may have such a solid on its other side (see dr::faultConfig). Slip then need not
- * run along the traction that drives it, and it moves the normal traction as it goes, and with it
- * the pore pressure.
+ * porous medium may have such a solid on its other side (see dr::faultConfig). So does every
+ * material whose impedance belongs to the node: the tangent of a damaged stress mixes the two shear
+ * modes and the normal one as an anisotropic stiffness does. Slip then need not run along the
+ * traction that drives it, and it moves the normal traction as it goes, and with it the pore
+ * pressure.
  */
 template <typename Cfg>
-constexpr bool CoupledImpedance =
-    Cfg::MaterialType == model::MaterialType::Anisotropic || PorousFault<Cfg>;
+constexpr bool CoupledImpedance = Cfg::MaterialType == model::MaterialType::Anisotropic ||
+                                  PorousFault<Cfg> || NodalImpedance<Cfg>;
+
+/// Whether the matrices of a fault face of the configuration `Cfg` (ImpedanceMatrices) hold this
+/// impedance, which the media of its two sides make once for all timesteps. Between damaged solids,
+/// the friction law forms the matrices of a point itself (NodalImpedance), and the scalar
+/// impedances (ImpedancesAndEta) are those of the undamaged moduli; everything else uses the scalar
+/// ones alone.
+template <typename Cfg>
+constexpr bool FullFaultImpedance = CoupledImpedance<Cfg> && !NodalImpedance<Cfg>;
+
+/**
+ * What the impedance of a node of a fault face of the configuration `Cfg` needs from the material
+ * of its two sides, where it belongs to the node (NodalImpedance): per point where the material
+ * varies inside a cell, as the scalars of the face are (PointScalar), and once for the face
+ * elsewhere; at(index) reads it at a point either way. Nothing where the impedance belongs to the
+ * face.
+ */
+template <typename Cfg, bool Pointwise>
+struct NodalImpedanceParametersOf {
+  using Parameters = model::damage::NodalImpedanceParameters<Real<Cfg>>;
+  static constexpr std::size_t Count = PointScalarOf<Cfg, Pointwise>::Count;
+
+  [[nodiscard]] SEISSOL_HOSTDEVICE constexpr const Parameters& at(std::size_t index) const {
+    return values[Pointwise ? index : 0];
+  }
+
+  Parameters values[Count]{};
+};
+
+struct NoNodalImpedanceParameters {};
+template <typename Cfg>
+using NodalImpedanceParameters =
+    std::conditional_t<NodalImpedance<Cfg>,
+                       NodalImpedanceParametersOf<Cfg, PointwiseImpedances<Cfg>>,
+                       NoNodalImpedanceParameters>;
+
+/// NodalImpedance, as anyConfiguration() takes a property
+template <typename Cfg>
+struct HasNodalImpedance {
+  static constexpr bool Value = NodalImpedance<Cfg>;
+};
+
+/// Whether a side of a face of the configuration `Cfg` may be a damaged solid while the face is not
+/// one (see faultConfig()).
+template <typename Cfg>
+constexpr bool MayMeetDamagedSide = !NodalImpedance<Cfg> && anyConfiguration<HasNodalImpedance>();
+
+/**
+ * The background stress of a damaged side of a fault face of the configuration `Cfg` that is not
+ * damaged itself (MayMeetDamagedSide), i.e. the stress of its undamaged solid under its initial
+ * strain (DamageMaterial::backgroundStress): in the coordinates of the fault, in Voigt order; zero
+ * where neither side is damaged. The face reads the perturbation of it alone, so that it belongs to
+ * the initial stress of the fault. Per point as NodalImpedanceParametersOf.
+ */
+template <typename Cfg, bool Pointwise>
+struct SideBackgroundOf {
+  static constexpr std::size_t Count = PointScalarOf<Cfg, Pointwise>::Count;
+
+  [[nodiscard]] constexpr const std::array<double, 6>& at(std::size_t index) const {
+    return values[Pointwise ? index : 0];
+  }
+
+  std::array<std::array<double, 6>, Count> values{};
+};
+
+struct NoSideBackground {};
+template <typename Cfg>
+using SideBackground = std::conditional_t<MayMeetDamagedSide<Cfg>,
+                                          SideBackgroundOf<Cfg, PointwiseImpedances<Cfg>>,
+                                          NoSideBackground>;
+
+/**
+ * The Riemann problem at the points of a fault face, where it belongs to them (NodalImpedance):
+ * the admittances of both sides, the eta they make and the map onto the stress outside the Riemann
+ * problem (as ImpedanceMatrices has them, dense and column major), per point. The precomputation of
+ * a timestep forms them, and the way back and the energy of the same timestep read them; they live
+ * with the stresses of the timestep, which derive from them, and are empty, and free as a base,
+ * elsewhere.
+ */
+template <typename Cfg, Executor Executor, bool Nodal = NodalImpedance<Cfg>>
+struct FaultImpedances {};
+
+template <typename Cfg>
+struct FaultImpedances<Cfg, Executor::Host, true> {
+  alignas(Alignment) Real<Cfg> admittance[9][misc::NumPaddedPoints<Cfg>]{};
+  alignas(Alignment) Real<Cfg> admittanceNeig[9][misc::NumPaddedPoints<Cfg>]{};
+  alignas(Alignment) Real<Cfg> eta[9][misc::NumPaddedPoints<Cfg>]{};
+  alignas(Alignment) Real<Cfg> lateralStress[9][misc::NumPaddedPoints<Cfg>]{};
+};
+
+template <typename Cfg>
+struct FaultImpedances<Cfg, Executor::Device, true> {
+  ThreadPointValue<Real<Cfg>> admittance[9]{};
+  ThreadPointValue<Real<Cfg>> admittanceNeig[9]{};
+  ThreadPointValue<Real<Cfg>> eta[9]{};
+  ThreadPointValue<Real<Cfg>> lateralStress[9]{};
+};
 
 /// The stresses of a face (Pa) in its coordinates: normal, along both tangents, and the pore
 /// pressure. A friction law takes those that the waves cause while the fault holds, and the sum of
@@ -269,7 +380,7 @@ struct ImposedState;
 
 /// The stresses at all points of a face, on the host.
 template <typename Cfg>
-struct FaultStresses<Cfg, Executor::Host> {
+struct FaultStresses<Cfg, Executor::Host> : FaultImpedances<Cfg, Executor::Host> {
   using real = Real<Cfg>;
 
   alignas(Alignment) real normalStress[misc::NumPaddedPoints<Cfg>]{};
@@ -300,7 +411,7 @@ struct ImposedState<Cfg, Executor::Host> {
 
 /// The stresses at the point of a thread, on the device.
 template <typename Cfg>
-struct FaultStresses<Cfg, Executor::Device> {
+struct FaultStresses<Cfg, Executor::Device> : FaultImpedances<Cfg, Executor::Device> {
   using real = Real<Cfg>;
 
   ThreadPointValue<real> normalStress{};
@@ -359,6 +470,8 @@ struct FaultSideInformation {
   std::size_t copy{};
   //! 0 for the plus side of the face, 1 for the minus side
   std::uint8_t side{};
+  //! whether the cell of the side is on this rank, so that it takes what the face imposes on it
+  bool onThisRank{true};
 };
 
 /// What the interpolation to the points of a face, and the energies, need of it: the transposed
@@ -368,7 +481,7 @@ template <typename Cfg>
 struct DRGodunovData {
   // the rotation into the coordinates of the fault, transposed: one for the face, or one per point
   // where the face may be curved
-  Real<Cfg> dataTinvT[Curvilinear<Cfg> ? seissol::tensor::TinvTPoints<Cfg>::size()
+  Real<Cfg> dataTinvT[MayBeCurved<Cfg> ? seissol::tensor::TinvTPoints<Cfg>::size()
                                        : seissol::tensor::TinvT<Cfg>::size()]{};
   // When integrating quantities over the fault
   // we need to integrate over each physical element.
@@ -383,9 +496,14 @@ struct DRGodunovData {
   // A face that may be curved has a surface Jacobian of its own at each of its points, which an
   // integral over the face weighs the point with; a plane face has doubledSurfaceArea at every
   // point. Zero at the points the padding adds.
-  Real<Cfg> surfaceJacobians[Curvilinear<Cfg>
+  Real<Cfg> surfaceJacobians[MayBeCurved<Cfg>
                                  ? seissol::dr::misc::NumPaddedPoints<Cfg> / Cfg::NumSimulations
                                  : 1]{};
+
+  [[nodiscard]] const auto&
+      at(kernels::OperandOf<Cfg, tensor::TinvT, tensor::TinvTPoints> /*operand*/) const {
+    return dataTinvT;
+  }
 };
 
 /// What the friction solver sums up at each point of a face for the energies of the fault (see

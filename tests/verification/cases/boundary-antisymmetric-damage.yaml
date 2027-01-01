@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A plane of the other symmetry of a damaged solid: that of a solid
+# (boundary-antisymmetric-solid.yaml), stated with the strain, which is the state
+# of this one.
+!ConstantMap
+map:
+  frame:              1.0
+  map_v2_v2:         -1.0
+  map_v3_v3:         -1.0
+  map_eps_xx_eps_xx: -1.0

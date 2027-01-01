@@ -14,8 +14,8 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
-#include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
@@ -28,7 +28,6 @@
 #include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/LocalBoundary.h"
-#include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
@@ -40,8 +39,6 @@
 #include <yateto.h>
 
 #ifdef ACL_DEVICE
-#include "Core/Memory/Batch/ConditionalKey.h"
-#include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Batch/Table.h"
 #include "WavePropagation/Solver/WeightAdjustment.h"
 #endif
@@ -50,33 +47,7 @@
 #include <utils/logger.h>
 #endif
 
-GENERATE_HAS_MEMBER(ET)
-GENERATE_HAS_MEMBER(sourceMatrix)
-GENERATE_HAS_MEMBER(volumeFused)
-
 namespace seissol::kernels::solver::linearck {
-
-namespace {
-/// Hands the volume kernel what it reads: the volume term the predictor of the cell formed
-/// already, where the build forms it there (LocalTmp::volumeFused), or else the time integral
-/// and the operator of the cell.
-template <typename Cfg, typename KernelT>
-void bindVolumeOperands(KernelT& krnl,
-                        const Real<Cfg>* timeIntegratedDoFs,
-                        LTS::Ref<Cfg>& data,
-                        LocalTmp<Cfg>& tmp) {
-  if constexpr (has_volumeFused<KernelT>::value) {
-    krnl.volumeFused = tmp.volumeFused;
-  } else {
-    krnl.I = timeIntegratedDoFs;
-    kernels::bindStarOperands<Cfg>(krnl, data.template get<LTS::LocalIntegration>());
-
-    // Optional source term
-    set_ET(krnl, get_ptr_sourceMatrix(data.template get<LTS::LocalIntegration>().specific));
-    kernels::bindSourceOperands(krnl, data.template get<LTS::LocalIntegration>());
-  }
-}
-} // namespace
 
 template <typename Cfg>
 void Local<Cfg>::setGlobalData(const CompoundGlobalData<Cfg>& global) {
@@ -124,8 +95,14 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
 
   if constexpr (!Curvilinear<Cfg>) {
     kernel::volume<Cfg> volKrnl = volumeKernelPrototype_;
-    volKrnl.Q = update;
-    bindVolumeOperands<Cfg>(volKrnl, timeIntegratedDoFs, data, tmp);
+    kernels::bindOperands<Cfg>(volKrnl,
+                               kernels::operand<tensor::Q>(update),
+                               // the volume term the predictor of the cell formed already, where
+                               // the build forms it there, ...
+                               kernels::operand<tensor::volumeFused>(tmp.volumeFused),
+                               // ... or else what it is formed of
+                               kernels::operand<tensor::I>(timeIntegratedDoFs),
+                               kernels::heldBy(data.template get<LTS::LocalIntegration>()));
     volKrnl.execute();
   }
 
@@ -165,19 +142,9 @@ void Local<Cfg>::computeBatchedIntegral(
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
 
-  using namespace seissol::recording;
   // The predictor has added the volume term to the field already (Spacetime::computeBatchedAder),
   // except where the cells may be curved: these form theirs below, through their weight
   // (CurvedSplit).
-  const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
-
-  // the boundary kernels below run on the same temporary memory
-  const auto maxTmpMem = boundary_.batchedTmpMemRequired();
-
-  // the batch of the predictor has every cell, so at least as many as any batch of faces
-  const auto maxNumElements =
-      dataTable.contains(key) ? dataTable[key].get<real*>(inner_keys::Wp::Id::Dofs)->getSize() : 0;
-  auto tmpMem = runtime.memoryHandle<real>((maxTmpMem * maxNumElements) / sizeof(real));
 
   // a weight-adjusted cell lifts its face terms into its flux buffer, which starts empty here and
   // which the neighbour integral finishes (WeightAdjustable); the flux kernels below write where
@@ -193,7 +160,7 @@ void Local<Cfg>::computeBatchedIntegral(
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     // the boundary conditions of the face that the local integral computes
     boundary_.applyBatched(
-        face, dataTable, timeStepWidth, this->gravitationalAcceleration_, tmpMem.get(), runtime);
+        face, dataTable, timeStepWidth, this->gravitationalAcceleration_, runtime);
   }
 #else
   logError() << "No GPU implementation provided";
@@ -212,19 +179,15 @@ void Local<Cfg>::evaluateBatchedTimeDependentBc(
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
     recording::BatchTable* entry = LocalBoundary<Cfg>::analyticalEntry(dataTable, face);
     if (entry != nullptr) {
-      const auto numElements = boundary_.evaluateAnalyticalStates(face,
-                                                                  *entry,
-                                                                  layer,
-                                                                  time,
-                                                                  timeStepWidth,
-                                                                  this->initConds_,
-                                                                  this->boundaryFaces_,
-                                                                  runtime);
-
-      // as for the other device kernels of the local integral
-      auto auxTmpMem = runtime.memoryHandle<real>(
-          (boundary_.analyticalTmpMemRequired() * numElements) / sizeof(real));
-      boundary_.applyAnalyticalFlux(face, *entry, numElements, auxTmpMem.get(), runtime);
+      boundary_.evaluateAnalyticalStates(face,
+                                         *entry,
+                                         layer,
+                                         time,
+                                         timeStepWidth,
+                                         this->initConds_,
+                                         this->boundaryFaces_,
+                                         runtime);
+      boundary_.applyAnalyticalFlux(face, *entry, runtime);
     }
   }
 #else

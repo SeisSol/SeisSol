@@ -35,7 +35,6 @@
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/OperatorLayout.h"
-#include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 
 #include <Eigen/Core>
@@ -116,8 +115,13 @@ void setRotations(OutputFrame& frame) {
   {
     auto glbToFaceAligned =
         init::rotateToFace<Cfg>::view::create(transform.glbToFaceAlignedData.data());
-    seissol::model::getInverseFaceRotationMatrix<Cfg>(
-        faceNormal, tangent1, tangent2, glbToFaceAligned);
+    // what a cell transports, which is its state where the flux of the solver is linear
+    seissol::model::detail::writeRotationBlocks<true>(
+        seissol::model::MaterialOf<Cfg>::TransportGroups,
+        faceNormal,
+        tangent1,
+        tangent2,
+        glbToFaceAligned);
   }
 }
 
@@ -571,7 +575,7 @@ void ReceiverBasedOutputBuilder::assignCopies() {
 }
 
 bool ReceiverBasedOutputBuilder::curvedFaces() const {
-  return AnyCurvilinear && meshReader_->geometryOrder() > 1;
+  return AnyMayBeCurved && meshReader_->geometryOrder() > 1;
 }
 
 void ReceiverBasedOutputBuilder::placeOnCurvedFaces(Receivers& receivers) const {

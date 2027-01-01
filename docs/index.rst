@@ -134,6 +134,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   attenuation
   off-fault-plasticity
   physical-models
+  damage
   scaling
   known-issues
   breaking-changes-backward-compatibility

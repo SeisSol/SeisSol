@@ -150,7 +150,7 @@ struct FrictionLawContext {
   /// the strength of slip weakening faults: before the friction solve of a sub-step at rest, after
   /// it at the slip rate
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthBuffer{};
-  /// d(strength)/d(-sigma_eff); only used for the anisotropic normal/shear coupling
+  /// d(strength)/d(-sigma_eff); only used where the impedance couples normal and shear
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthSlopeBuffer{};
   /// the parameters of a rate-and-state law, once for the step (see RateAndState::preHook)
   RateAndStateParameters<Cfg, Type> lawParameters{};

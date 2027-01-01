@@ -31,6 +31,7 @@
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Setup/Engine.h"
 #include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/WavePropagationParameters.h"
 
 #include <algorithm>
 #include <cassert>
@@ -252,6 +253,9 @@ SimulationSettings simulationSettings(seissol::SeisSol& seissolInstance) {
                                      configValue(runConfigs.config).numSimulations);
   // the samples of the material inside the cells, where the run takes them
   settings.materialNodal = seissolParams.wavePropagation.materialNodal;
+  // the damage of the nodes of a cell, where each of them stops on its own
+  settings.internalAtPoints = seissolParams.wavePropagation.damage.stop !=
+                              seissol::initializer::parameters::DamageStop::Cell;
   // a flux buffer for every cell where one of this rank is weight-adjusted: the cells that are and
   // the ones that are not then share their clusters (see WeightAdjustable)
   settings.weightAdjusted =

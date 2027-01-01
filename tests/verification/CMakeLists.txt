@@ -155,16 +155,19 @@ function(seissol_add_minimesh)
 endfunction()
 
 foreach (preset box6 box48 skew48 fault48 faultskew48 fault1d fault1d-bimaterial fault2d
-                fault2d-periodic mat48 mat324-lts periodicx72 periodic162 open96 slot60
-                box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel box48-lts
+                fault2d-periodic mat48 mat324-lts periodicx72 periodic162 periodic324
+                periodic324-halves column1296 open96 slot60
+                box48-relabel fault48-relabel fault1d-relabel fault2d-periodic-relabel
+                box48-lts
                 fault1d-dip60 fault1d-dip30 fault1d-flat fault1d-lts fault2d-surface
                 fault1d-long fault1d-long-bimaterial fault1d-across fault1d-beside fault2d-cross
                 fault3d-strip
-                periodic216-halves matfault48 fault324-lts
-                mat48-bent periodic162-bent periodic216-halves-bent fault1d-bent
+                periodic216-halves matfault48 fault324-lts periodic216-fault
+                mat48-bent periodic162-bent periodic324-bent periodic216-halves-bent fault1d-bent
                 fault1d-bimaterial-bent fault1d-long-bimaterial-bent matfault48-bent
-                periodic216-fault-bent surface96-bent layer192 layer192-sphere ring432 ring432-fault
-                ring432-fault-upright
+                 periodic216-fault-bent surface96-bent fault1d-curved fault1d-periodic-curved
+                 layer192 layer192-sphere ring432 ring432-fault ring432-fault-upright
+                 half48 mirrored96 half48-bent mirrored96-bent
                 periodic324-lts periodic324-lts-bent periodic324-lts-fault-bent box324-lts
                 box324-lts-bent)
   seissol_add_minimesh(NAME ${preset} PRESET ${preset})
@@ -319,12 +322,12 @@ set_tests_properties(verification.ringfault.self-test PROPERTIES
 
 # every receiver strictly inside a cell of every mesh, but of fault2d-surface, whose cases take
 # receivers of their own (below), as it is the half y > 0 of fault2d-periodic, and those of the
-# layers and the rings do, of box48-lts, whose case puts them at points of its outputs, of the meshes of the
-# waves (below), and of the ones that the run moves to where another one is (box48-small and those of
-# SEISSOL_PLACED_MESHES); see minimesh.py locate
+# layers, the rings and the halves x < 0 (half48) do, of box48-lts, whose case puts them at points of its
+# outputs, of the meshes of the waves (below), and of the ones that the run moves to where another one is
+# (box48-small and those of SEISSOL_PLACED_MESHES); see minimesh.py locate
 get_property(meshes GLOBAL PROPERTY SEISSOL_MINIMESHES)
 list(REMOVE_ITEM meshes fault2d-surface box48-lts box48-small layer192 layer192-sphere ring432 ring432-fault
-     ring432-fault-upright ${SEISSOL_WAVE_MESHES} ${SEISSOL_PLACED_MESHES})
+     ring432-fault-upright half48 half48-bent ${SEISSOL_WAVE_MESHES} ${SEISSOL_PLACED_MESHES})
 set(mesh_files "")
 set(mesh_fixtures "")
 foreach (mesh ${meshes})
@@ -368,6 +371,21 @@ add_test(NAME verification.receivers-ocean-layer
                  ${SEISSOL_MINIMESH_DIR}/layer192-sphere.puml.h5)
 set_tests_properties(verification.receivers-ocean-layer PROPERTIES
                      FIXTURES_REQUIRED "minimesh.layer192;minimesh.layer192-sphere"
+                     LABELS "verification;smoke")
+
+# the receivers of the halves x < 0, which their comparisons look for in the whole as well
+set(half_files "")
+set(half_fixtures "")
+foreach (mesh half48 mirrored96 half48-bent mirrored96-bent)
+  list(APPEND half_files ${SEISSOL_MINIMESH_DIR}/${mesh}.puml.h5)
+  list(APPEND half_fixtures minimesh.${mesh})
+endforeach()
+add_test(NAME verification.receivers-symmetric
+         COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/minimesh.py locate
+                 ${CMAKE_CURRENT_SOURCE_DIR}/cases/receiver-symmetric.dat ${half_files})
+set_tests_properties(verification.receivers-symmetric PROPERTIES
+                     FIXTURES_REQUIRED "${half_fixtures}"
                      LABELS "verification;smoke")
 
 # the receivers of the patchworks, on the presets their meshes are made of
@@ -519,15 +537,18 @@ endif()
 #                      [REQUIRE key=value ...] [SET Section.Key=Value ...]
 #                      [ENV NAME=VALUE ...] [FILES name ...]
 #                      [CONFIG_MAP group,...:configuration ...]
-#                      [ACTIVITY column:threshold ...]
-#                      [AT_MOST column:bound ...]
+#                      [ACTIVITY column:threshold[:threshold] ...]
+#                      [AT_MOST column:bound[:bound] ...]
 #                      [EXPECT_SUMMARY path=value ...] [EXPECT_LOG regex ...]
 #                      [EXPECT_QUANTITIES output=names ...]
 #                      [RESTART step [RESTART_SET Section.Key=Value ...]]
 #                      [OUTPUT_POINTS degree] [SOURCES digits] [LABELS label ...])
 #
 # ACTIVITY and AT_MOST require the largest size of a column of the receivers, on
-# and off the fault, to exceed a threshold and to stay within a bound.
+# and off the fault, to exceed a threshold and to stay within a bound. Of several
+# columns, separated by |, one has to exceed the threshold, and all have to stay
+# within the bound. A second bound is the one of a build in single precision, for
+# what holds to rounding, such as a state of rest: v1|v2|v3:1e-12:1e-4.
 #
 # CONFIG_MAP gives the entries of equations.ConfigMap, the configurations of the
 # cells by their groups, where there are several (its separator is CMake's).
@@ -587,6 +608,10 @@ endif()
 # ---------------------------------------------------------------------------
 
 file(GLOB SEISSOL_CASE_MODELS "${CMAKE_CURRENT_SOURCE_DIR}/cases/*.yaml")
+# (the damaged solids that vary in space have a sine in a denominator; only cells
+# that take it at their points use them, which the CI builds in its images, and
+# the easi there has Lua)
+list(FILTER SEISSOL_CASE_MODELS EXCLUDE REGEX "/material-damage-(beside|varying)[.]yaml$")
 foreach (file ${SEISSOL_CASE_MODELS})
   file(STRINGS ${file} functions REGEX "^[^#]*!(FunctionMap|LuaMap)" LIMIT_COUNT 1)
   if (functions)
@@ -822,6 +847,7 @@ endfunction()
 #                        [TOLERANCE r] [SINGLE_TOLERANCE r] [PREFIX p]
 #                        [SIMULATIONS r:c ...]
 #                        [RECEIVERS all|volume|fault] [NEGATE column ...]
+#                        [COLUMNS quantity ...]
 #                        [SCALE value|column|vector] [RESTARTED tolerance]
 #                        [DECAY rate] [ENERGIES tolerance] [UNTIL time] [LABELS label ...])
 #
@@ -833,7 +859,9 @@ endfunction()
 # simulations can be compared. RECEIVERS restricts the comparison to the
 # volume or the on-fault receivers. The columns NEGATE names are compared with
 # the opposite sign of the candidate, for a candidate that states them in a
-# frame of the other orientation. SCALE column relates a difference to the
+# frame of the other orientation. COLUMNS compares the quantities it names
+# alone, for runs in materials that have no others in common. SCALE column
+# relates a difference to the
 # largest value of its column rather than to the two values, for runs that
 # differ by rounding, which a value that passes through zero would magnify, and
 # SCALE vector to the largest value of all components of the vector or tensor
@@ -858,7 +886,7 @@ function(seissol_add_comparison)
   cmake_parse_arguments(CMP
       ""
       "NAME;REFERENCE;CANDIDATE;TOLERANCE;SINGLE_TOLERANCE;PREFIX;RECEIVERS;SCALE;DECAY;ENERGIES;UNTIL;RESTARTED"
-      "SIMULATIONS;NEGATE;LABELS"
+      "SIMULATIONS;NEGATE;COLUMNS;LABELS"
       ${ARGN})
   if (NOT CMP_TOLERANCE)
     set(CMP_TOLERANCE 0)
@@ -882,6 +910,9 @@ function(seissol_add_comparison)
   endforeach()
   foreach (column ${CMP_NEGATE})
     list(APPEND simulations --negate ${column})
+  endforeach()
+  foreach (column ${CMP_COLUMNS})
+    list(APPEND simulations --column ${column})
   endforeach()
   if (DEFINED CMP_DECAY)
     list(APPEND simulations --decay ${CMP_DECAY})
@@ -1209,13 +1240,15 @@ endfunction()
 # friction law, curved as well (on periodic216-fault-bent and matfault48-bent). With DIRICHLET
 # (moving-dirichlet-<name>), the moving body ends at outer surfaces that are curved as well and
 # move along with it, as a condition of Dirichlet type demands there (on mat48-dirichlet-bent).
+#
+# A damaged cell takes the rate of its strain in the weak form, so a rotation leaves its strain only
+# where the points of a face integrate the test functions with the velocity and the normal exactly:
+# the degree O + 3 on faces of the second order, of 2 (O - 1), hence from order 5 on. Below, the
+# strain changes by 3.3e-4 (order 3) and 3.8e-6 (order 4) of the velocity over the wave speed.
 # ---------------------------------------------------------------------------
 function(seissol_add_steady)
   cmake_parse_arguments(ST "FAULT;DIRICHLET" "NAME;MEDIA;FAR" "REQUIRE" ${ARGN})
-  set(tolerance 1e-10)
-  if ("${SEISSOL_VERIFICATION_CONFIG}:${ST_FAR}" MATCHES "f32")
-    set(tolerance 1e-4)
-  endif()
+  set(configurations "${SEISSOL_VERIFICATION_CONFIG}:${ST_FAR}")
   set(far "")
   if (ST_FAR)
     set(far "equations.ConfigMap='2:${ST_FAR}'")
@@ -1245,6 +1278,17 @@ function(seissol_add_steady)
   endif()
   foreach (state ${states})
     set(name ${state}-${kind}${ST_NAME})
+    set(tolerance 1e-10)
+    if (configurations MATCHES "f32")
+      set(tolerance 1e-4)
+    endif()
+    if (state STREQUAL "turning")
+      if (configurations MATCHES "damage-o3")
+        set(tolerance 1e-3)
+      elseif (configurations MATCHES "damage-o4" AND NOT configurations MATCHES "f32")
+        set(tolerance 1e-5)
+      endif()
+    endif()
     set(mesh ${${state}_mesh})
     seissol_add_minitest(
         NAME ${name}
@@ -1267,7 +1311,7 @@ function(seissol_add_steady)
         MESH ${mesh}
         KIND exact
         CHECK steady
-        ARGS --impedance 1e7 --tolerance ${tolerance}
+        ARGS --speed 4000 --impedance 1e7 --tolerance ${tolerance}
         LABELS ${labels})
   endforeach()
 endfunction()
@@ -1589,6 +1633,127 @@ function(seissol_add_plastic_relaxation)
       LABELS "verification;plasticity;exact;${PR_LABELS}")
   set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
       "    {\"name\": \"exact-${PR_NAME}\", \"mesh\": \"periodic162\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_damage_wave(NAME <name> MATERIAL <file> [STEPS n] [TIMESTEP dt]
+#                         [REFERENCE plane|column] [MESH name] [REQUIRE ...] [SET ...]
+#                         [LABELS ...])
+#
+# A plane wave of small amplitude (cases/inicondition-damage-wave.yaml) through a
+# damaged solid that a uniform strain pre-stresses (MATERIAL, see
+# cases/material-damage-prestrain-*.yaml), on periodic324 (or MESH, a mesh of the
+# same box): the stress- and
+# damage-induced anisotropy of Niu et al. (2025, JGR 130, e2025JB031378, Section
+# 3.3). run_case.py damagewave holds the volume receivers against the waves of
+# the tangent of the stress at the pre-strain along x (see damagewave.py), to the
+# thresholds of cases/thresholds-damagewave.json. With REFERENCE column, the solid
+# may vary along x (cases/material-damage-varying.yaml), and the reference is a
+# column of it along x (damagewave.VaryingColumn). REQUIRE adds to what the case
+# requires of the configuration.
+# ---------------------------------------------------------------------------
+
+function(seissol_add_damage_wave)
+  cmake_parse_arguments(DW "" "NAME;MATERIAL;STEPS;TIMESTEP;REFERENCE;MESH" "REQUIRE;SET;LABELS"
+                        ${ARGN})
+  if (NOT DW_MESH)
+    set(DW_MESH periodic324)
+  endif()
+  # about a period of the slowest wave, of a speed of 1793 m/s over the 100 m of the mesh
+  if (NOT DW_STEPS)
+    set(DW_STEPS 1024)
+  endif()
+  if (NOT DW_REFERENCE)
+    set(DW_REFERENCE plane)
+  endif()
+  set(timestep)
+  if (DW_TIMESTEP)
+    set(timestep TIMESTEP ${DW_TIMESTEP})
+  endif()
+  # four threads, as the step of a damaged cell is costly, the more so at order 6 and in the
+  # companions, whose cells form their operator at the points of the step
+  seissol_add_minitest(
+      NAME ${DW_NAME}
+      MESH ${DW_MESH}
+      PARAMETERS wave.par
+      MATERIAL ${DW_MATERIAL}
+      STEPS ${DW_STEPS}
+      THREADS 4
+      ${timestep}
+      REQUIRE equations=damage precision=double ${DW_REQUIRE}
+      SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-damage-wave.yaml'" ${DW_SET}
+      FILES inicondition-damage-wave.yaml
+      NO_SNAPSHOT
+      LABELS "damage;exact;${DW_LABELS}")
+  add_test(NAME verification.exact.${DW_NAME}${SEISSOL_VERIFICATION_SUFFIX}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py damagewave
+                   --name ${DW_NAME}
+                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${DW_NAME}.json
+                   --work ${SEISSOL_VERIFICATION_DIR}/work/${DW_NAME}
+                   --mesh-manifest ${SEISSOL_MINIMESH_DIR}/${DW_MESH}.json
+                   --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-damagewave.json
+                   --reference ${DW_REFERENCE}
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${DW_NAME}.json)
+  set_tests_properties(verification.exact.${DW_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${DW_NAME};verification"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;damage;exact;${DW_LABELS}")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"exact-${DW_NAME}\", \"mesh\": \"${DW_MESH}\", \"requires\": []},\n")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# seissol_add_damage_riemann(NAME <name> FLUX <flux> [STEPS n] [SET ...] [LABELS ...])
+#
+# The Riemann problems of cases/inicondition-damage-riemann.yaml along the
+# periodic column column1296, through the damaged solid of
+# cases/material-damage-prestrain-30.yaml, with the numerical flux FLUX
+# (equations.numflux): their waves are shocks and rarefactions of the nonlinear
+# flux. run_case.py damageriemann holds the volume receivers against a solution
+# of finite volumes on a fine grid (see damageriemann.py), to the thresholds of
+# cases/thresholds-damageriemann.json.
+# ---------------------------------------------------------------------------
+
+function(seissol_add_damage_riemann)
+  cmake_parse_arguments(DR "" "NAME;FLUX;STEPS" "SET;LABELS" ${ARGN})
+  # 0.039 s, before the fastest waves of the two jumps meet
+  if (NOT DR_STEPS)
+    set(DR_STEPS 640)
+  endif()
+  seissol_add_minitest(
+      NAME ${DR_NAME}
+      MESH column1296
+      PARAMETERS wave.par
+      MATERIAL material-damage-prestrain-30.yaml
+      STEPS ${DR_STEPS}
+      THREADS 4
+      REQUIRE equations=damage precision=double
+      SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+          "IniCondition.filename='inicondition-damage-riemann.yaml'"
+          "Output.RFileName='receiver-damage-riemann.dat'" "equations.numflux='${DR_FLUX}'"
+          ${DR_SET}
+      FILES inicondition-damage-riemann.yaml receiver-damage-riemann.dat
+      NO_SNAPSHOT
+      LABELS "damage;exact;${DR_LABELS}")
+  add_test(NAME verification.exact.${DR_NAME}${SEISSOL_VERIFICATION_SUFFIX}
+           COMMAND ${Python3_EXECUTABLE}
+                   ${CMAKE_CURRENT_SOURCE_DIR}/run_case.py damageriemann
+                   --name ${DR_NAME}
+                   --case-result ${SEISSOL_VERIFICATION_DIR}/results/${DR_NAME}.json
+                   --work ${SEISSOL_VERIFICATION_DIR}/work/${DR_NAME}
+                   --mesh-manifest ${SEISSOL_MINIMESH_DIR}/column1296.json
+                   --thresholds ${CMAKE_CURRENT_SOURCE_DIR}/cases/thresholds-damageriemann.json
+                   --result ${SEISSOL_VERIFICATION_DIR}/results/exact-${DR_NAME}.json)
+  set_tests_properties(verification.exact.${DR_NAME}${SEISSOL_VERIFICATION_SUFFIX} PROPERTIES
+      SKIP_RETURN_CODE 77
+      FIXTURES_REQUIRED "case.${SEISSOL_VERIFICATION_CONFIG}.${DR_NAME};verification"
+      TIMEOUT ${SEISSOL_MINITEST_TIMEOUT}
+      LABELS "verification;damage;exact;${DR_LABELS}")
+  set_property(GLOBAL APPEND_STRING PROPERTY SEISSOL_DECLARED_CASES
+      "    {\"name\": \"exact-${DR_NAME}\", \"mesh\": \"column1296\", \"requires\": []},\n")
 endfunction()
 
 # ---------------------------------------------------------------------------

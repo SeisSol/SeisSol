@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The solid of material-damage-prestrain-30.yaml with a damage that grows: the uniaxial extension of
+# 1e-3 is past the onset (xi = 1, xi + xi0 = 1.75), so the damage grows uniformly at
+# Cd gammaR (1 - B) I2 (xi + xi0), some 65 per second, towards the critical damage of that
+# direction, 0.692 (where the shear modulus of the solid branch vanishes). See the cases
+# damage-breakage-* for what the breakage does there.
+!ConstantMap
+map:
+  rho: 2760.0
+  lambda0: 3.2e10
+  mu0: 3.2e10
+  gammaR: 3.7e10
+  xi0: 0.75
+  Cd: 1.0e-3
+  eps_xx0: 0.0007500000000000001
+  eps_yy0: 0.00024999999999999995
+  eps_zz0: 0.0
+  eps_xy0: 0.0004330127018922193
+  eps_yz0: 0.0
+  eps_xz0: 0.0

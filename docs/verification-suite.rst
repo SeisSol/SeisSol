@@ -218,7 +218,8 @@ face. What the friction law keeps agrees to rounding. As to what takes the wave 
 tractions do, the output evaluates the unknowns at the end of a time step, and a receiver the
 prediction of the step that ends there: these agree up to the error of the method, and to rounding
 at the start of the run and at the checkpoint that it went on from, where the receivers evaluate
-the unknowns too (but for poroelastic cells, whose predictor meets them only weakly).
+the unknowns too (but for poroelastic cells, whose predictor meets them only weakly, and for damaged
+ones, up to the error of the expansion in time that their stress has over a step).
 ``patchwork-fault-outputs-*`` do it for a fault between several configurations.
 
 Waves
@@ -289,7 +290,16 @@ The pairs that meet are those of ``SEISSOL_INTERACTION_PAIRS``, a list of
 the two materials (``material-interaction-<media>.yaml``). The list holds the pairs of
 the sets ``ci-interaction`` and ``ci-companions``, in either of which each medium meets
 every other one, and in the latter a solid a fluid with fused simulations as well;
-another list, for other configurations, is an option of cmake.
+another list, for other configurations, is an option of cmake. A pair with a damaged half
+starts ``interaction-*`` from a state of its own, in which every quantity varies
+(``inicondition-interaction.yaml``): a damaged solid has no planar wave.
+
+``damage-rest-beside-*`` is a pre-stressed damaged solid at rest beside each of the other
+media, on a periodic box: the damaged half transports its total stress, the other one a
+perturbation, and a face between them has to take the background stress off (see
+:doc:`interface-flux`). The moduli of the solid vary inside its cells, in ``-graded`` its
+background stress does too, along the plane between the halves, and in ``-bent`` that
+plane is curved. The velocities stay below :math:`10^{-12}` m/s.
 
 Between two solids, the plane is a fault in further cases
 (:ref:`fault_between_configurations`):
@@ -309,6 +319,16 @@ Between two solids, the plane is a fault in further cases
 ``rupture-lsw-between-*``
    A rupture on four ranks has the bits of the one on one; with the plus and the minus
    side exchanged, it is the same up to rounding.
+
+``damage-rest-fault-*``
+   The media of ``damage-rest-beside-*``, with such a fault between them.
+
+``damage-fault-beside-*``
+   A rupture between a damaged solid and another one, whose background stress comes from the
+   fault file (``-file``), or from the initial strain of the damaged solid, which the fault
+   then takes for its initial stress, with the boundaries that hold the background
+   (``-held``) and without (``-total``): the three are the same up to rounding, along a plane
+   fault and along a curved one (``-bent``).
 
 ``reject-fault-*``
    A run with a fault that no friction law holds for ends with a message.
@@ -382,7 +402,9 @@ cells of order two, as PUMGen does. The surfaces inside the mesh and its free su
 the open ends stay planes, and so do the outer planes of an axis that ``--flat`` names, and a
 fault, but in ``matfault48-bent``, ``periodic216-fault-bent`` and
 ``periodic324-lts-fault-bent``. The two ends of a period bend alike. The meshes are those
-with ``-bent`` in their name; on them, a run takes the curved companions by itself.
+with ``-bent`` in their name; on them, a run takes the curved companions by itself. On
+``fault1d-curved`` and ``fault1d-periodic-curved``, the plane of the fault and the open ends
+bend too (``Spec.bend_faults``, ``Spec.bend_planes``).
 
 Polynomials on a straight-sided cell are none on a curved one, so few states are exact
 there. Two are steady in any medium, and in two of them that meet along a curved face,
@@ -395,8 +417,11 @@ fluids and porous solids among them:
    A rigid rotation without stress inside free surfaces, from order 3 on: its velocity is
    linear in space.
 
-The receivers may change by :math:`10^{-10}` of the largest stress or velocity
-(``run_case.py steady``); :math:`10^{-14}` is what they do. An error in the normal, in
+A damaged solid takes the strain of the pressure as its state. The receivers may change by
+:math:`10^{-10}` of the largest stress, strain or velocity
+(``run_case.py steady``); :math:`10^{-14}` is what they do. A damaged solid holds the
+rotation to that only from order 5 on (:doc:`damage`); at order 3 it may change by
+:math:`10^{-3}`, at order 4 by :math:`10^{-5}`. An error in the normal, in
 the Jacobian determinant of a point or in what one medium makes of the other gives a
 wave at the first step. ``moving-fault-*`` and ``turning-fault-*`` have a curved fault
 without a friction law between two solids. In ``moving-dirichlet-*``, the body ends at
@@ -414,6 +439,8 @@ Waves that cross such a face have an exact solution in a ring:
    the face between two solids is a fault without a friction law. With one, the layers of
    the ring slide past each other in ``ring-slip-*``, which have an exact solution as well
    (:doc:`verification-exact-solutions`).
+   A damaged solid is one of the solids in its elastic limit, with a damage of zero that
+   does not grow; there, the receivers hold the strain.
 
 With cells of half the width, the errors of these cases fall to between a seventh and a
 thirtieth. That is the order of the scheme, 8 times for order 3 and 16 times for order 4; at
@@ -459,9 +486,10 @@ double precision alone, which leave less room for an error than all of them (``-
    solution. But whatever it does, it keeps its momentum, since the two cells of a face hand
    each other what they get, and the energy that the media store never grows
    (``run_case.py balance``, which reads the energy output). On three ranks, a run has the
-   bits of the one on one. On curved faces between two orders and in cells whose material
-   varies inside them, the momentum is kept up to an error of the method, which is larger
-   than that of rounding.
+   bits of the one on one. On curved faces between two orders, in cells whose material
+   varies inside them, and between damaged cells with different steps (see :doc:`damage`),
+   the momentum is kept up to an error of the method, which is larger than that of
+   rounding.
 
 ``patchwork-sources-*``
    The same with a point source in every cell but the porous ones (``run_case.py run
@@ -497,6 +525,20 @@ cases of their own:
 ``dirichlet-box48``
    A wave in a box with a Dirichlet condition in the global coordinates: the velocity
    along the first axis turns around at the outer faces, plus a constant one.
+
+``symmetric-*`` and ``antisymmetric-*``
+   A plane of symmetry: a box by itself (``*-half``), and with its mirror image behind that
+   plane (``*-whole``), from a state that is its own image, and from one that is the opposite of
+   its image. ``minimesh.py`` mirrors the box cell by cell (``Spec.mirrored``), so that the box is
+   the half of the whole up to rounding (``identity-symmetric*``, ``identity-antisymmetric*``),
+   also where its cells are curved, and where the motion damages the solid. An anisotropic
+   material of the suite has neither symmetry.
+
+``walls-damage``
+   The six outer faces of a box hold a damaged solid or let it move freely, along their normal
+   and in their plane, in all four combinations. While its strain is too small to damage it, it
+   does what the elastic solid does (``identity-walls-damage-elastic``), whose condition is
+   stated with the stress.
 
 ``gravity-layer192``
    A layer of a fluid under its surface with gravity, between rigid walls, which are a

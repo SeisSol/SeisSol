@@ -51,9 +51,11 @@ namespace nodalvolume {
 
 /// The configurations whose volume term this compares: not the anelastic solver, which writes its
 /// volume contribution into the extended quantities and carries its source term in a tensor of its
-/// own, so this comparison has no kernel to run there.
+/// own, so this comparison has no kernel to run there; nor the nonlinear one, whose volume term is
+/// the flux of the state of the step, in the weak form.
 template <typename Cfg>
-struct FormsFieldVolume : std::bool_constant<Cfg::Solver != SolverType::LinearCKAnelastic> {};
+struct FormsFieldVolume : std::bool_constant<Cfg::Solver != SolverType::LinearCKAnelastic &&
+                                             Cfg::Solver != SolverType::NonLinearCK> {};
 
 template <typename Cfg>
 void compareAgainstModal() {

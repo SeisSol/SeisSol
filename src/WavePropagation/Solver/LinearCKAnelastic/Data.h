@@ -9,6 +9,7 @@
 
 #include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Kernels/OperandOf.h"
 #include "GeneratedCode/tensor.h"
 
 #include <cstddef>
@@ -32,6 +33,12 @@ struct AnelasticLocalData {
   alignas(kernels::operandAlignment<Real<Cfg>>(
       kernels::size<tensor::W<Cfg>>())) Real<Cfg> W[zeroGuard(kernels::size<tensor::W<Cfg>>())]{};
   // NOLINTEND(readability-identifier-naming)
+
+  // where the material varies inside the cell, the relaxation is formed from what it says at the
+  // sample points, and no kernel asks for a matrix
+  [[nodiscard]] const auto& at(OperandOf<Cfg, tensor::E> /*operand*/) const { return E; }
+  [[nodiscard]] const auto& at(OperandOf<Cfg, tensor::w> /*operand*/) const { return w; }
+  [[nodiscard]] const auto& at(OperandOf<Cfg, tensor::W> /*operand*/) const { return W; }
 };
 
 /// The relaxation frequencies of the cell itself, not of its neighbors, for its neighbor
@@ -39,6 +46,8 @@ struct AnelasticLocalData {
 template <typename Cfg>
 struct AnelasticNeighborData {
   Real<Cfg> w[zeroGuard(kernels::size<tensor::w<Cfg>>())]{};
+
+  [[nodiscard]] const auto& at(OperandOf<Cfg, tensor::w> /*operand*/) const { return w; }
 };
 
 } // namespace seissol::kernels::solver::linearckanelastic

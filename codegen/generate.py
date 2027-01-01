@@ -173,6 +173,7 @@ def main():
     cmdLineParser.add_argument("--vectorsize", default=0, type=int)
     cmdLineParser.add_argument("--alignment", default=0, type=int)
     cmdLineParser.add_argument("--memLayout")
+    cmdLineParser.add_argument("--damage_points", type=str, choices=["sq3", "sq"])
     cmdLineParser.add_argument("--multipleSimulations", type=int)
     cmdLineParser.add_argument("--PlasticityMethod")
     cmdLineParser.add_argument(
@@ -199,7 +200,9 @@ def main():
     cmdLineParser.add_argument("--executable_libxsmm", default="")
     cmdLineParser.add_argument("--executable_pspamm", default="")
     cmdLineParser.add_argument(
-        "--solver", type=str, choices=["linearck", "linearckanelastic", "stp"]
+        "--solver",
+        type=str,
+        choices=["linearck", "linearckanelastic", "nonlinearck", "stp"],
     )
 
     # "dry run" parameter for use directly in CMake (before building)
@@ -509,14 +512,19 @@ def main():
     # some configurations have: in the others, the key names no tensor
     # (`void`), which kernels::size and kernels::familySize count as empty.
     optionalTensors = [
+        "backgroundNodal",
+        "backgroundVariables",
         "canonicalTrace",
         "coupledCanonicalTrace",
         "coupledTrace",
         "coupling",
+        "couplingBackground",
         "couplingNeighbor",
         "couplingOwn",
         "E",
         "ET",
+        "G",
+        "Gt",
         "Iane",
         "Qane",
         "Qext",
@@ -526,19 +534,89 @@ def main():
         "dQext",
         "exteriorMap",
         "exteriorOffset",
+        "extraCoeffDR",
         "faceNormal",
+        "faceTraceSeen",
+        "faultAdmittance",
+        "faultImpedance",
         "faultState",
+        "faultWeight",
         "fluxBuffer",
         "interfaceFlux",
         "interfaceSkin",
         "plMemoryRate",
         "predictorLevel",
+        "restTrace",
+        "restWeight",
         "spaceTimePredictor",
         "surfaceNormal",
         "surfaceStress",
         "traceToFace",
         "volumeFused",
         "w",
+        # what a cell or a face carries of its medium and of its flux, and what
+        # the kernels of a boundary condition take; which of these a
+        # configuration has, it says itself (see LocalIntegrationData::at)
+        "TPoints",
+        "dt",
+        "faultFluxCoefficients",
+        "fluxCoefficients",
+        "fluxSolver",
+        "g2m",
+        "interval",
+        "invImp",
+        "jacobian",
+        "materialCoefficients",
+        "nodalCoefficients",
+        "power",
+        "referenceGradients",
+        "rho",
+        "rhoG",
+        "sourceCoefficients",
+        "sourceDeviation",
+        "weightScale",
+        # and what the four faces of a cell have of these for the kernels of a
+        # device that take them at once
+        "faceAplusT",
+        "faceFluxCoefficients",
+        "faceInterfaceFlux",
+        "faceInterfaceSkin",
+        "faceNormals",
+        "faceT",
+        "faceTraces",
+        "faceTracesBlock",
+        "faceTracesNeighbor",
+        # only the solver whose flux is nonlinear in its state (NonLinearCK):
+        # what it transports beyond its state, its material as the kernels
+        # read it, and the pair of the flux of a face
+        "energyWeight",
+        "deviationI",
+        "epsInit",
+        "faceTraceAccumulated",
+        "fluxConstant",
+        "fluxDissipation",
+        "fluxDissipationShear",
+        "internalDeviation",
+        "materialParameters",
+        "momentQQweighted",
+        "sourceI",
+        "transport",
+        "transportDer",
+        "transportQP",
+        # and of those, only the companions whose material varies inside a cell
+        # (NodalParameters): the material and the initial strain at the nodes
+        "epsInitNodal",
+        "materialParametersNodal",
+        # and of those, only the ones whose cells may be curved
+        # (CurvedParameters): the metric at the nodes, the normal and the scale
+        # of a face at its points, what a face is, and what the faces lift
+        "curvedCofactor",
+        "curvedFaceKind",
+        "curvedFaceNormal",
+        "curvedFaceScale",
+        "curvedGradients",
+        "curvedUpdate",
+        "curvedWeight",
     ]
 
     unitTests = (
@@ -614,26 +692,53 @@ def main():
         include_tensors = set()
         generator = Generator(arch)
 
+        # A damaged material that varies inside a cell is sampled where its step
+        # evaluates it, the nodes of its own rule (DAMAGE_POINTS), so that each
+        # sample is the material of a node.
+        samplePoints = materialPoints
+        if args.material_nodal and getattr(adg, "nodalParameters", False):
+            samplePoints = adg.nodeSet
+
         # Equation-specific kernels
         materialSampleCount = 1
         operatorPointCount = 1
         if args.material_nodal:
             materialSampleCount = kernels.material.pointCount(
-                cmdLineArgs.matricesDir, adg, materialPoints
+                cmdLineArgs.matricesDir, adg, samplePoints
             )
         if adg.nodalMaterial:
             operatorPointCount = adg.operatorEval.shape()[0]
+        elif getattr(adg, "curvedCells", False):
+            # a damaged cell that may be curved carries its metric at the nodes
+            # of its step
+            operatorPointCount = adg.numNodes()
 
         adg.addInit(generator)
         adg.addLocal(generator, targets)
         adg.addNeighbor(generator, targets)
         adg.addTime(generator, targets)
         adg.addTraces(generator, targets)
+        adg.addTransport(generator, targets)
+        adg.addStateToTransport(generator, targets)
+        adg.addTransportToState(generator, targets)
+        adg.addAccumulate(generator, targets)
         adg.add_include_tensors(include_tensors)
 
         riemannMaterial = kernels.configboundary.RIEMANN_MATERIAL[args.equations]
 
         # Common kernels
+        #
+        # The three modules below contract the time-integrated quantities with
+        # tensors shaped by the quantity layout -- the nodal boundary
+        # projection, the face displacement, and the rupture flux. Where a
+        # solver transports more than the state, those shapes disagree, and the
+        # kernels have to be rebuilt against the transport layout before they
+        # can be emitted again.
+        # The rupture flux is the one of the three that cannot simply be left
+        # out: the code that reads and writes a fault names its tensors, and
+        # it is compiled whether or not the configured material may have a
+        # fault at all. So where the layouts disagree the tensors are declared
+        # and nothing is generated against them.
         include_tensors.update(
             kernels.dynamic_rupture.addKernels(
                 NamespacedGenerator(generator, namespace="dynamicRupture"),
@@ -642,6 +747,7 @@ def main():
                 args.drQuadRule,
                 targets,
                 isOldGpuInterface,
+                skipStateShaped=not adg.transportMatchesQuantities(),
                 exchange=kernels.configboundary.fault_exchange(
                     boundaryPlan, riemannMaterial, precision, elementwiseTargets
                 ),
@@ -662,15 +768,18 @@ def main():
         kernels.sponge.addKernels(generator, adg, elementwiseTargets)
 
         kernels.material.addKernels(
-            generator, adg, cmdLineArgs.matricesDir, materialPoints
+            generator, adg, cmdLineArgs.matricesDir, samplePoints
         )
         kernels.material.includeTensors(
             cmdLineArgs.matricesDir,
             adg,
-            materialPoints,
+            samplePoints,
             include_tensors,
         )
 
+        # As with the rupture flux: the tensors are named by code that is
+        # compiled whatever the material, so they are declared even where
+        # nothing can be generated against them.
         kernels.nodalbc.addKernels(
             generator,
             adg,
@@ -678,6 +787,7 @@ def main():
             args.matricesDir,
             args,
             targets,
+            skipTransportKernels=not adg.transportMatchesQuantities(),
         )
         faceDisplacement = kernels.surface_displacement.addKernels(
             generator, adg, include_tensors, targets
@@ -728,16 +838,19 @@ def main():
             solver_source_deviations=adg.sourceDeviationCount(),
             material_samples=materialSampleCount,
             operator_points=operatorPointCount,
-            curvilinear=adg.curvilinear,
+            curvilinear=adg.curvilinear or getattr(adg, "curvedCells", False),
             narrowed_derivatives=adg.narrowsDerivatives(),
             derivatives_by_degree=adg.derivativesByDegree(),
             face_permutations=kernels.material.faceOrientationPermutations(adg),
             flux_blocks=adg.extendedBlocks(),
             flux_diagonal=adg.rusanovDiagonal(),
             flux_decomposes=adg.fluxDecomposes() and not adg.curvilinear,
-            interface_pairs=adg.interface.pairs if adg.nodalMaterial else 0,
+            interface_flux=adg.nodalMaterial and not adg.nodalFaceFlux,
+            interface_pairs=adg.interface.pairs if adg.interface is not None else 0,
             fault_flux_indices=adg.faultFluxCoefficients(),
+            pointwise_fault_flux=adg.pointwiseFaultFluxCount(),
             weight_adjustable=adg.weightAdjustable(),
+            nodal_parameters=getattr(adg, "nodalParameters", False),
         )
 
         return generator, include_tensors
@@ -858,9 +971,48 @@ def main():
                 "splitVolume",
                 "gpu_splitVolume",
                 # only where the material varies inside a cell, or a cell is
-                # curved, next to a medium of another kind
+                # curved, or damaged, next to a medium of another kind
                 "coupledCorrector",
                 "gpu_coupledCorrector",
+                # and there, only next to a damaged solid, or in one
+                "backgroundTransport",
+                "backgroundVariables",
+                # only the solvers whose flux is the flux of their state: the
+                # flux solvers of a face and what a boundary condition folds
+                # into them, and the boundary conditions that the local
+                # integral computes (see kernels::HasLocalBoundary); a build of
+                # damaged configurations alone has none of them
+                "computeFluxSolverLocal",
+                "computeFluxSolverNeighbor",
+                "foldDirichlet",
+                "foldFreeSurfaceGravity",
+                "dirichletFlux",
+                "foldedBoundaryFlux",
+                "fsgFlux",
+                "localFluxNodal",
+                "updateINodal",
+                "gpu_dirichletFlux",
+                "gpu_foldedBoundaryFlux",
+                "gpu_fsgFlux",
+                "gpu_localFluxNodal",
+                # only the solver whose flux is nonlinear in its state
+                # (NonLinearCK)
+                "accumulateFaceTrace",
+                "carriedTaylorExpansion",
+                "damageCellIntegral",
+                "damagePointStep",
+                "damageStep",
+                "damageTransport",
+                "damageWeightAdjust",
+                "evalTransportAtQP",
+                "momentQQweightedCompute",
+                "gpu_accumulateFaceTrace",
+                "gpu_carriedTaylorExpansion",
+                "gpu_damageCellIntegral",
+                "gpu_damagePointStep",
+                "gpu_damageStep",
+                "gpu_damageTransport",
+                "gpu_damageWeightAdjust",
                 # the faces of a fault between two configurations
                 "fromFaultCanonical",
                 "gpu_fromFaultCanonical",
@@ -875,6 +1027,7 @@ def main():
                         "fromFaultChange",
                         "fromFaultChangeTrace",
                         "fromFaultChangeTraceAbsorbing",
+                        "addRestTrace",
                     )
                 ),
                 "dynamicRupture::gpu_evaluateAndRotateTraceAtInterpolationPoints",

@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A plane of symmetry of a porous solid: that of a solid
+# (boundary-symmetric-solid.yaml), which no fluid crosses either.
+!ConstantMap
+map:
+  frame:          1.0
+  map_v1_v1:     -1.0
+  map_s_xy_s_xy: -1.0
+  map_s_xz_s_xz: -1.0
+  map_v1_f_v1_f: -1.0

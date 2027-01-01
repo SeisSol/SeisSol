@@ -15,6 +15,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
@@ -27,7 +28,6 @@
 #include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/LocalBoundary.h"
-#include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
@@ -39,8 +39,6 @@
 #include <yateto.h>
 
 #ifdef ACL_DEVICE
-#include "Core/Common/Offset.h"
-#include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Core/Memory/Batch/Table.h"
@@ -53,8 +51,6 @@
 #ifndef ACL_DEVICE
 #include <utils/logger.h>
 #endif
-
-GENERATE_HAS_MEMBER(E)
 
 namespace seissol::kernels::solver::linearckanelastic {
 
@@ -111,9 +107,10 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
     curvedSplit_.apply(timeIntegratedDoFs, data, data.template get<LTS::Dofs>());
   } else {
     kernel::volumeExt<Cfg> volKrnl = volumeKernelPrototype_;
-    volKrnl.Qext = qext;
-    volKrnl.I = timeIntegratedDoFs;
-    kernels::bindStarOperands<Cfg>(volKrnl, data.template get<LTS::LocalIntegration>());
+    kernels::bindOperands<Cfg>(volKrnl,
+                               kernels::operand<tensor::Qext>(qext),
+                               kernels::operand<tensor::I>(timeIntegratedDoFs),
+                               kernels::heldBy(data.template get<LTS::LocalIntegration>()));
     volKrnl.execute();
   }
 
@@ -135,21 +132,14 @@ void Local<Cfg>::computeIntegral(real* timeIntegratedDoFs,
                     this->boundaryFaces_);
   }
 
+  // (a cell that may be curved has nothing in the extended field, and adds its relaxation alone)
   kernel::local<Cfg> lKrnl = localKernelPrototype_;
-  // where the material varies inside the cell, the relaxation is formed from what it says at the
-  // sample points and the kernel takes no matrix at all
-  set_E(lKrnl, data.template get<LTS::LocalIntegration>().specific.E);
-  kernels::bindSourceOperands(lKrnl, data.template get<LTS::LocalIntegration>());
-  lKrnl.Iane = tmp.timeIntegratedAne;
-  lKrnl.Q = data.template get<LTS::Dofs>();
-  lKrnl.Qane = data.template get<LTS::DofsAne>();
-  lKrnl.W = data.template get<LTS::LocalIntegration>().specific.W;
-  // a cell that may be curved has nothing in the extended field, and adds its relaxation alone here
-  if constexpr (!Curvilinear<Cfg>) {
-    lKrnl.Qext = qext;
-    lKrnl.w = data.template get<LTS::LocalIntegration>().specific.w;
-  }
-
+  kernels::bindOperands<Cfg>(lKrnl,
+                             kernels::operand<tensor::Q>(data.template get<LTS::Dofs>()),
+                             kernels::operand<tensor::Qane>(data.template get<LTS::DofsAne>()),
+                             kernels::operand<tensor::Qext>(qext),
+                             kernels::operand<tensor::Iane>(tmp.timeIntegratedAne),
+                             kernels::heldBy(data.template get<LTS::LocalIntegration>()));
   lKrnl.execute();
 }
 
@@ -209,16 +199,6 @@ void Local<Cfg>::computeBatchedIntegral(
   // through their weight (CurvedSplit).
   const ConditionalKey key(KernelNames::Time || KernelNames::Volume);
   if (dataTable.contains(key)) {
-    auto& entry = dataTable[key];
-    const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
-
-    kernel::gpu_local<Cfg> localKrnl = deviceLocalKernelPrototype_;
-    // the kernels below run one after the other, on the same temporary memory
-    auto tmpMem = runtime.memoryHandle<real>(
-        (std::max(yateto::getMaxTmpMemRequired(localKrnl), boundary_.batchedTmpMemRequired()) *
-         numElements) /
-        sizeof(real));
-
     // the trace of the time integral on every face, which the corrector of the cell reads together
     // with the one its neighbor writes there
     kernels::writeFaceTracesBatched<Cfg>(deviceFaceTracesKernelPrototype_, dataTable, runtime);
@@ -230,38 +210,19 @@ void Local<Cfg>::computeBatchedIntegral(
     // or the flux buffer of a weight-adjusted cell.
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       boundary_.applyBatched(
-          face, dataTable, timeStepWidth, this->gravitationalAcceleration_, tmpMem.get(), runtime);
+          face, dataTable, timeStepWidth, this->gravitationalAcceleration_, runtime);
     }
 
-    localKrnl.numElements = numElements;
-    const auto data = [&](auto id) { return entry.template get<real*>(id)->getBatchData(); };
-    SEISSOL_BIND_BATCH(localKrnl, Q, data(inner_keys::Wp::Id::Dofs), 0);
-    SEISSOL_BIND_BATCH(localKrnl, Qane, data(inner_keys::Wp::Id::DofsAne), 0);
-    SEISSOL_BIND_BATCH(localKrnl, Iane, data(inner_keys::Wp::Id::IdofsAne), 0);
-
-    const auto localIntegration = data(inner_keys::Wp::Id::LocalIntegrationData);
-    SEISSOL_BIND_BATCH(
-        localKrnl, W, localIntegration, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.W));
-    if constexpr (!Curvilinear<Cfg>) {
-      SEISSOL_BIND_BATCH(localKrnl, Qext, data(inner_keys::Wp::Id::DofsExt), 0);
-      SEISSOL_BIND_BATCH(
-          localKrnl, w, localIntegration, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.w));
-    }
-    // where the material varies inside the cell, the relaxation is formed from what it says at
-    // the sample points and the kernel takes no matrix at all
-    if constexpr (requires { localKrnl.E; }) {
-      SEISSOL_BIND_BATCH(
-          localKrnl, E, localIntegration, SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.E));
-    }
-    kernels::bindSourceOperandsBatched<Cfg>(localKrnl, localIntegration);
-    localKrnl.linearAllocator.initialize(tmpMem.get());
-    localKrnl.streamPtr = runtime.stream();
-
-    SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.W);
-    SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.w);
-    SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.E);
-
-    localKrnl.execute();
+    kernel::gpu_local<Cfg> localKrnl = deviceLocalKernelPrototype_;
+    kernels::bindOperandsBatched<Cfg>(
+        localKrnl,
+        dataTable[key],
+        kernels::operand<tensor::Q>(inner_keys::Wp::Id::Dofs),
+        kernels::operand<tensor::Qane>(inner_keys::Wp::Id::DofsAne),
+        kernels::operand<tensor::Qext>(inner_keys::Wp::Id::DofsExt),
+        kernels::operand<tensor::Iane>(inner_keys::Wp::Id::IdofsAne),
+        kernels::heldBy<LocalIntegrationData<Cfg>>(inner_keys::Wp::Id::LocalIntegrationData));
+    kernels::runBatched<Cfg>(localKrnl, runtime);
   }
 
 #else
@@ -297,26 +258,17 @@ void Local<Cfg>::evaluateBatchedTimeDependentBc(
           numElements,
           runtime.stream());
 
-      // as for the other device kernels of the local integral
-      const auto auxTmpMemSize = std::max(boundary_.analyticalTmpMemRequired(),
-                                          yateto::getMaxTmpMemRequired(deviceFoldKrnlPrototype_));
-      auto auxTmpMem = runtime.memoryHandle<real>((auxTmpMemSize * numElements) / sizeof(real));
-
-      boundary_.applyAnalyticalFlux(face, entry, numElements, auxTmpMem.get(), runtime);
+      boundary_.applyAnalyticalFlux(face, entry, runtime);
 
       auto foldKrnl = deviceFoldKrnlPrototype_;
-      foldKrnl.Qext = const_cast<const real**>(
-          entry.get<real*>(inner_keys::Wp::Id::DofsExt)->getDeviceDataPtr());
-      foldKrnl.Q = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr();
-      foldKrnl.Qane = entry.get<real*>(inner_keys::Wp::Id::DofsAne)->getDeviceDataPtr();
-      foldKrnl.w = const_cast<const real**>(
-          entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getDeviceDataPtr());
-      foldKrnl.extraOffset_w = SEISSOL_OFFSET(LocalIntegrationData<Cfg>, specific.w);
-      SEISSOL_OFFSET_ASSERT(LocalIntegrationData<Cfg>, specific.w);
-      foldKrnl.linearAllocator.initialize(auxTmpMem.get());
-      foldKrnl.streamPtr = runtime.stream();
-      foldKrnl.numElements = numElements;
-      foldKrnl.execute();
+      kernels::bindOperandsBatched<Cfg>(
+          foldKrnl,
+          entry,
+          kernels::operand<tensor::Q>(inner_keys::Wp::Id::Dofs),
+          kernels::operand<tensor::Qane>(inner_keys::Wp::Id::DofsAne),
+          kernels::operand<tensor::Qext>(inner_keys::Wp::Id::DofsExt),
+          kernels::heldBy<LocalIntegrationData<Cfg>>(inner_keys::Wp::Id::LocalIntegrationData));
+      kernels::runBatched<Cfg>(foldKrnl, runtime);
     }
   }
 #else

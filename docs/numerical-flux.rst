@@ -82,6 +82,8 @@ flux; at a material contrast, the impedance-weighted means remain.
   normal velocity of the fluid and of its pressure. Given four shares, the fluid takes those of
   the normal jumps of the solid, ``vn`` and ``tn``.
 * An acoustic material has only the normal shares ``vn`` and ``tn``.
+* In a damaged material (see :doc:`damage`), the normal shares scale the damping of the
+  compressional waves, and the tangential ones that of the shear waves.
 * Where the material couples components of different directions (anisotropy) or the solid with
   the fluid, the damping between two components is scaled by the geometric mean of their
   shares. That keeps it a damping: with shares of at least 0, no face creates energy.
@@ -133,7 +135,8 @@ imposes a condition there:
 
 * all boundary faces (free surface, free surface with gravity, Dirichlet, outflow, analytical;
   see :doc:`boundary-conditions`), where the state is that of the boundary condition: a smaller
-  damping would, for instance, let an outflow boundary reflect;
+  damping would, for instance, let an outflow boundary reflect (those of a damaged cell take the
+  Rusanov flux with ``numflux = 'rusanov'``, whose damping is no smaller);
 * faces between an elastic and an acoustic cell, where the state keeps the shear traction
   zero;
 * the faces of weight-adjusted cells, which a build with ``MATERIAL_NODAL`` or ``CURVILINEAR`` can

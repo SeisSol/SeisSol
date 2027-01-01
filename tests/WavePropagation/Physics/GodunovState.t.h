@@ -149,9 +149,9 @@ void testNAN(ViewT& qgodNeighbor, std::size_t quantities) {
   }
 }
 
-TEST_CASE_TEMPLATE("Godunov state is correct" * doctest::test_suite("model"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("Godunov state is correct" * doctest::test_suite("model"),
+                          Cfg,
+                          GodunovStateCorrect) {
   using MaterialT = model::MaterialOf<Cfg>;
   using real = Real<Cfg>;
 
@@ -212,11 +212,13 @@ TEST_CASE_TEMPLATE("Godunov state is correct" * doctest::test_suite("model"),
     testProjector(qgodNeighbor, Quantities, StructuralEpsilon);
   }
 }
+TEST_CASE_TEMPLATE_APPLY(GodunovStateCorrect, LinearConfigs);
 
-TEST_CASE_TEMPLATE("Scaling the upwind damping of the Godunov state scales only the damping" *
-                       doctest::test_suite("model"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE(
+    "Scaling the upwind damping of the Godunov state scales only the damping" *
+        doctest::test_suite("model"),
+    Cfg,
+    GodunovDampingScaled) {
   using MaterialT = model::MaterialOf<Cfg>;
   using real = Real<Cfg>;
   constexpr std::size_t Quantities = MaterialT::NumElasticQuantities;
@@ -315,11 +317,13 @@ TEST_CASE_TEMPLATE("Scaling the upwind damping of the Godunov state scales only 
     }
   }
 }
+TEST_CASE_TEMPLATE_APPLY(GodunovDampingScaled, LinearConfigs);
 
-TEST_CASE_TEMPLATE("The states of a flux are the damped Godunov states, blended with the mean" *
-                       doctest::test_suite("model"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE(
+    "The states of a flux are the damped Godunov states, blended with the mean" *
+        doctest::test_suite("model"),
+    Cfg,
+    GodunovFluxStates) {
   using MaterialT = model::MaterialOf<Cfg>;
   using real = Real<Cfg>;
   using initializer::parameters::FluxSetting;
@@ -372,12 +376,13 @@ TEST_CASE_TEMPLATE("The states of a flux are the damped Godunov states, blended 
     compare(qgodNeighbor, refNeighbor);
   }
 }
+TEST_CASE_TEMPLATE_APPLY(GodunovFluxStates, LinearConfigs);
 
-TEST_CASE_TEMPLATE("Between an anisotropic and an isotropic solid, the Godunov state is the "
-                   "isotropic one where the anisotropic solid is isotropic" *
-                       doctest::test_suite("model"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("Between an anisotropic and an isotropic solid, the Godunov state is the "
+                          "isotropic one where the anisotropic solid is isotropic" *
+                              doctest::test_suite("model"),
+                          Cfg,
+                          GodunovAnisotropicIsotropic) {
   using MaterialT = model::MaterialOf<Cfg>;
   if constexpr (model::SameFamily<MaterialT, model::ElasticMaterial>) {
     using real = Real<Cfg>;
@@ -443,6 +448,7 @@ TEST_CASE_TEMPLATE("Between an anisotropic and an isotropic solid, the Godunov s
     check(qgodNeighbor, referenceNeighbor);
   }
 }
+TEST_CASE_TEMPLATE_APPLY(GodunovAnisotropicIsotropic, LinearConfigs);
 
 /**
  * The Godunov states of a poroelastic solid hold its waves, whatever basis the eigensolver returns
@@ -454,10 +460,10 @@ TEST_CASE_TEMPLATE("Between an anisotropic and an isotropic solid, the Godunov s
  * random, for which Eigen 3.4.0 returns the eigenvectors of the shear waves parallel, or with
  * complex factors that leave their real parts close to zero.
  */
-TEST_CASE_TEMPLATE("The Godunov states of a poroelastic solid hold its waves" *
-                       doctest::test_suite("model"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("The Godunov states of a poroelastic solid hold its waves" *
+                              doctest::test_suite("model"),
+                          Cfg,
+                          GodunovPoroelasticWaves) {
   using MaterialT = model::MaterialOf<Cfg>;
   if constexpr (std::is_same_v<MaterialT, model::PoroElasticMaterial>) {
     using real = Real<Cfg>;
@@ -558,5 +564,6 @@ TEST_CASE_TEMPLATE("The Godunov states of a poroelastic solid hold its waves" *
     }
   }
 }
+TEST_CASE_TEMPLATE_APPLY(GodunovPoroelasticWaves, LinearConfigs);
 
 } // namespace seissol::unit_test

@@ -431,7 +431,7 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
                                          Real<Cfg>* __restrict resampleBuffer,
                                          const BarrierT& barrier) {
   using real = Real<Cfg>;
-  using namespace seissol::dr::misc::quantity_indices;
+  using QI = seissol::dr::misc::TransportIndices<Cfg>;
   constexpr std::uint32_t TimePoints = misc::TimeSteps<Cfg>;
   constexpr std::uint32_t Points = misc::NumPaddedPoints<Cfg>;
   constexpr std::uint32_t LaunchedPoints = pointsOf<Cfg>();
@@ -550,15 +550,15 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
         contribution, quantities, timeWeight, pointIndex);
   }
   const real slipWeight = timeLane ? args.deltaT[k] : static_cast<real>(0);
-  const real sumNormal = lanes.sum(contribution.plus[N][pointIndex]);
-  const real sumTraction1 = lanes.sum(contribution.plus[T1][pointIndex]);
-  const real sumTraction2 = lanes.sum(contribution.plus[T2][pointIndex]);
-  const real sumPlusU = lanes.sum(contribution.plus[U][pointIndex]);
-  const real sumPlusV = lanes.sum(contribution.plus[V][pointIndex]);
-  const real sumPlusW = lanes.sum(contribution.plus[W][pointIndex]);
-  const real sumMinusU = lanes.sum(contribution.minus[U][pointIndex]);
-  const real sumMinusV = lanes.sum(contribution.minus[V][pointIndex]);
-  const real sumMinusW = lanes.sum(contribution.minus[W][pointIndex]);
+  const real sumNormal = lanes.sum(contribution.plus[QI::N][pointIndex]);
+  const real sumTraction1 = lanes.sum(contribution.plus[QI::T1][pointIndex]);
+  const real sumTraction2 = lanes.sum(contribution.plus[QI::T2][pointIndex]);
+  const real sumPlusU = lanes.sum(contribution.plus[QI::U][pointIndex]);
+  const real sumPlusV = lanes.sum(contribution.plus[QI::V][pointIndex]);
+  const real sumPlusW = lanes.sum(contribution.plus[QI::W][pointIndex]);
+  const real sumMinusU = lanes.sum(contribution.minus[QI::U][pointIndex]);
+  const real sumMinusV = lanes.sum(contribution.minus[QI::V][pointIndex]);
+  const real sumMinusW = lanes.sum(contribution.minus[QI::W][pointIndex]);
   const real sumSlip = lanes.sum(v * slipWeight);
   const real sumSlip1 = lanes.sum(slipRate1 * slipWeight);
   const real sumSlip2 = lanes.sum(slipRate2 * slipWeight);
@@ -672,18 +672,18 @@ SEISSOL_DEVICE inline void evaluatePoint(const FrictionLawData<Cfg>& data,
 
   if (stores && lane == 0) {
     ImposedState<Cfg, Exec> imposedState{};
-    imposedState.plus[N][pointIndex] = sumNormal;
-    imposedState.plus[T1][pointIndex] = sumTraction1;
-    imposedState.plus[T2][pointIndex] = sumTraction2;
-    imposedState.plus[U][pointIndex] = sumPlusU;
-    imposedState.plus[V][pointIndex] = sumPlusV;
-    imposedState.plus[W][pointIndex] = sumPlusW;
-    imposedState.minus[N][pointIndex] = sumNormal;
-    imposedState.minus[T1][pointIndex] = sumTraction1;
-    imposedState.minus[T2][pointIndex] = sumTraction2;
-    imposedState.minus[U][pointIndex] = sumMinusU;
-    imposedState.minus[V][pointIndex] = sumMinusV;
-    imposedState.minus[W][pointIndex] = sumMinusW;
+    imposedState.plus[QI::N][pointIndex] = sumNormal;
+    imposedState.plus[QI::T1][pointIndex] = sumTraction1;
+    imposedState.plus[QI::T2][pointIndex] = sumTraction2;
+    imposedState.plus[QI::U][pointIndex] = sumPlusU;
+    imposedState.plus[QI::V][pointIndex] = sumPlusV;
+    imposedState.plus[QI::W][pointIndex] = sumPlusW;
+    imposedState.minus[QI::N][pointIndex] = sumNormal;
+    imposedState.minus[QI::T1][pointIndex] = sumTraction1;
+    imposedState.minus[QI::T2][pointIndex] = sumTraction2;
+    imposedState.minus[QI::U][pointIndex] = sumMinusU;
+    imposedState.minus[QI::V][pointIndex] = sumMinusV;
+    imposedState.minus[QI::W][pointIndex] = sumMinusW;
     common::finalizeImposedState<Cfg, common::RangeType::GPU>(
         imposedState, data.imposedStatePlus[ltsFace], data.imposedStateMinus[ltsFace], pointIndex);
 

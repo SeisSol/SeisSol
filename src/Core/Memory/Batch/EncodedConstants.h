@@ -99,25 +99,10 @@ struct Wp {
     static constexpr BatchVariable<SpongeRateTag> SpongeRate{};
     struct NodalAvgDisplacementsTag {};
     static constexpr BatchVariable<NodalAvgDisplacementsTag> NodalAvgDisplacements{};
-    struct TTag {};
-    static constexpr BatchVariable<TTag> T{};
-    struct TinvTag {};
-    static constexpr BatchVariable<TinvTag> Tinv{};
-    struct FSGDataTag {};
-    static constexpr BatchVariable<FSGDataTag> FSGData{};
-    struct RhosTag {};
-    static constexpr BatchVariable<RhosTag> Rhos{};
-    struct DirichletOffsetTag {};
-    static constexpr BatchVariable<DirichletOffsetTag> DirichletOffset{};
-    // the state outside of a face that may be curved, as an affine map of the one of the cell at
-    // the points of the face, and the normal of a displaced surface at its nodes with the weights
-    // of the normal stress there
-    struct ExteriorStateTag {};
-    static constexpr BatchVariable<ExteriorStateTag> ExteriorState{};
-    struct SurfaceNormalTag {};
-    static constexpr BatchVariable<SurfaceNormalTag> SurfaceNormal{};
-    struct SurfaceStressTag {};
-    static constexpr BatchVariable<SurfaceStressTag> SurfaceStress{};
+    // what the face of a boundary condition keeps of it (GravitationalFreeSurfaceFace,
+    // DirichletFace)
+    struct BoundaryFaceTag {};
+    static constexpr BatchVariable<BoundaryFaceTag> BoundaryFace{};
     struct ZinvExtraTag {};
     static constexpr BatchVariable<ZinvExtraTag> ZinvExtra{};
     struct IdofsAneTag {};
@@ -159,6 +144,18 @@ struct Wp {
     // from the neighbor
     struct FaceBufferTag {};
     static constexpr BatchVariable<FaceBufferTag> FaceBuffer{};
+    // the operator the recursion of a solver whose flux follows its state transports by in a step,
+    // and the integral of its sources over the step (see NonLinearCK)
+    struct TransportTag {};
+    static constexpr BatchVariable<TransportTag> Transport{};
+    struct SourceIntegralTag {};
+    static constexpr BatchVariable<SourceIntegralTag> SourceIntegral{};
+    // what the points of a cell hold of its internal variables beyond the polynomials of the cell,
+    // and what that gains in the step
+    struct InternalDeviationTag {};
+    static constexpr BatchVariable<InternalDeviationTag> InternalDeviation{};
+    struct DeviationIntegralTag {};
+    static constexpr BatchVariable<DeviationIntegralTag> DeviationIntegral{};
   };
 };
 

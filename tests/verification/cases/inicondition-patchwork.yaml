@@ -9,7 +9,9 @@
 # of its momentum and its energy, whatever it does: polynomials along oblique
 # directions, one for the stresses, one for the velocities and one for what is in
 # the pores and in the fluids. It is about as large in its stresses as the
-# impedances of the solids make of its velocities.
+# impedances of the solids make of its velocities. A damaged solid takes a strain
+# of that size, and has some damage already, so that its stress is no linear
+# function of its strain.
 !Switch
 [s_xx, s_yy, s_zz, s_xy, s_yz, s_xz]: !AffineMap
   matrix:
@@ -24,6 +26,30 @@
       s_xy: [-0.8e6, -2.3e6, 3.1e6, 1.1e6]
       s_yz: [2.7e6, 0.6e6, 1.9e6, -0.7e6]
       s_xz: [-1.4e6, 1.7e6, -2.2e6, 0.5e6]
+[eps_xx, eps_yy, eps_zz, eps_xy, eps_yz, eps_xz]: !AffineMap
+  matrix:
+    s: [0.0078, -0.0049, 0.0061]
+  translation:
+    s: 0.13
+  components: !PolynomialMap
+    map:
+      eps_xx: [-2.3e-5, 2.1e-5, 5.7e-5, -1.6e-5]
+      eps_yy: [3.9e-5, -1.7e-5, -3.4e-5, 2.2e-5]
+      eps_zz: [0.9e-5, 2.6e-5, -4.8e-5, 1.1e-5]
+      eps_xy: [-1.2e-5, -3.5e-5, 4.6e-5, 1.7e-5]
+      eps_yz: [4.1e-5, 0.8e-5, 2.9e-5, -1.0e-5]
+      eps_xz: [-2.2e-5, 2.6e-5, -3.3e-5, 0.7e-5]
+[alpha]: !AffineMap
+  matrix:
+    s: [-0.0043, -0.0066, 0.0059]
+  translation:
+    s: 0.0
+  components: !PolynomialMap
+    map:
+      alpha: [0.03, 0.12]
+[breakage]: !ConstantMap
+  map:
+    breakage: 0.0
 [v1, v2, v3]: !AffineMap
   matrix:
     s: [-0.0052, 0.0083, 0.0037]

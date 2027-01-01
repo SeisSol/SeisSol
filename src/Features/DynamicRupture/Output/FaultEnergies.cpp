@@ -14,12 +14,14 @@
 #include "Core/Common/Real.h"
 #include "Core/Common/Unit.h"
 #include "Core/Kernels/GlobalDataStore.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/HostData.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Numerical/ExactSum.h"
 #include "Core/Parallel/MPI.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Solver/FaultConfigBoundary.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
@@ -33,7 +35,6 @@
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Physics/anisotropic/Impedance.h"
 #include "WavePropagation/Solver/SolverSelector.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -89,10 +90,82 @@ constexpr std::array FaultEnergyDescriptors{
 static_assert(model::detail::descriptorsWellFormed(FaultEnergyDescriptors),
               "energy descriptors must be named, unique, and grouped consistently");
 
+/// The strain at the point `point` of what a side transports to the points of a fault face.
+template <typename Cfg>
+std::array<Real<Cfg>, 6> strainAt(const Real<Cfg> (*transported)[dr::misc::NumPaddedPoints<Cfg>],
+                                  std::size_t point) {
+  using QI = dr::misc::TransportIndices<Cfg>;
+  return {transported[QI::EXX][point],
+          transported[QI::EYY][point],
+          transported[QI::EZZ][point],
+          transported[QI::EXY][point],
+          transported[QI::EYZ][point],
+          transported[QI::EXZ][point]};
+}
+
+/// The traction both sides interpolate at the points of a fault face of the configuration `Cfg`,
+/// where the impedance belongs to the point (dr::NodalImpedance): at every point, the matrices are
+/// formed from what both sides transport there, as the friction solve forms them and in its
+/// precision, and the two tractions are weighted with them, in double precision; without the
+/// background of the sides, as the traction of a fault without its initial stress.
+template <typename Cfg>
+void nodalTractionInterpolated(const dr::NodalImpedanceParameters<Cfg>& params,
+                               const Real<Cfg>* qInterpolatedPlus,
+                               const Real<Cfg>* qInterpolatedMinus,
+                               double* tractionInterpolated) {
+  using real = Real<Cfg>;
+  using QI = dr::misc::TransportIndices<Cfg>;
+  using QShape = const real(*)[dr::misc::NumPaddedPoints<Cfg>];
+  const auto* qPlus = reinterpret_cast<QShape>(qInterpolatedPlus);
+  const auto* qMinus = reinterpret_cast<QShape>(qInterpolatedMinus);
+  auto traction = init::tractionInterpolated<Cfg>::view::create(tractionInterpolated);
+  traction.setZero();
+
+  for (std::size_t i = 0; i < dr::misc::NumBoundaryGaussPoints<Cfg> * Cfg::NumSimulations; ++i) {
+    const auto strainPlus = strainAt<Cfg>(qPlus, i);
+    const auto strainMinus = strainAt<Cfg>(qMinus, i);
+
+    real admittancePlus[9];
+    real admittanceMinus[9];
+    real eta[9];
+    real lateralStress[9];
+    model::damage::nodalAdmittance(params.at(i),
+                                   qPlus[QI::ALPHA][i],
+                                   qPlus[QI::BREAKAGE][i],
+                                   strainPlus.data(),
+                                   qMinus[QI::ALPHA][i],
+                                   qMinus[QI::BREAKAGE][i],
+                                   strainMinus.data(),
+                                   admittancePlus,
+                                   admittanceMinus,
+                                   eta,
+                                   lateralStress);
+
+    double local[3];
+    model::damage::interpolatedTraction<double>(
+        toDouble(std::to_array(admittancePlus)).data(),
+        toDouble(std::to_array(admittanceMinus)).data(),
+        toDouble(std::to_array(eta)).data(),
+        std::array<double, 3>{qPlus[QI::N][i], qPlus[QI::T1][i], qPlus[QI::T2][i]}.data(),
+        std::array<double, 3>{qMinus[QI::N][i], qMinus[QI::T1][i], qMinus[QI::T2][i]}.data(),
+        local);
+    // without the background, as the traction of a fault without the initial stress
+    real background[3];
+    model::damage::transportedBackgroundTraction(params.at(i), background);
+    auto tractionOfSim = multisim::simtensor<Cfg>(traction, i % Cfg::NumSimulations);
+    for (std::size_t direction = 0; direction < 3; ++direction) {
+      tractionOfSim(i / Cfg::NumSimulations, direction) = local[direction] - background[direction];
+    }
+  }
+}
+
 template <typename Cfg>
 std::array<double, Cfg::NumSimulations>
     computeStaticWork(const void* degreesOfFreedomPlus,
                       const void* degreesOfFreedomMinus,
+                      const kernels::FaultSideData& dataPlus,
+                      const kernels::FaultSideData& dataMinus,
+                      [[maybe_unused]] const dr::NodalImpedanceParameters<Cfg>& nodalParams,
                       const DRFaceInformation& faceInfo,
                       const DRGodunovData<Cfg>& godunovData,
                       const dr::ImpedanceMatrices<Cfg>& impedanceMatrices,
@@ -110,24 +183,28 @@ std::array<double, Cfg::NumSimulations>
   // cells write their traces; the evaluation at the points of the fault reads the minus side
   // through the reflection of the face (its member 1)
   kernels::faultTraceOfDofs<Cfg>(
-      faceInfo.sideConfigs[0], faceInfo.plusSide, degreesOfFreedomPlus, tracePlus);
+      faceInfo.sideConfigs[0], faceInfo.plusSide, degreesOfFreedomPlus, dataPlus, tracePlus);
   kernels::faultTraceOfDofs<Cfg>(
-      faceInfo.sideConfigs[1], faceInfo.minusSide, degreesOfFreedomMinus, traceMinus);
+      faceInfo.sideConfigs[1], faceInfo.minusSide, degreesOfFreedomMinus, dataMinus, traceMinus);
 
   dynamicRupture::kernel::evaluateAndRotateTraceAtInterpolationPoints<Cfg> krnl;
   krnl.bindGlobals(global);
-  kernels::bindFaultRotation<Cfg>(krnl, godunovData.dataTinvT);
-
-  krnl.QInterpolated = qInterpolatedPlus;
-  krnl.faceTraceNeighbor = tracePlus;
-  krnl.execute(0);
-
-  krnl.QInterpolated = qInterpolatedMinus;
-  krnl.faceTraceNeighbor = traceMinus;
-  krnl.execute(1);
+  const auto toPoints = [&](std::size_t side, const real* trace, real* qInterpolated) {
+    kernels::bindOperands<Cfg>(krnl,
+                               kernels::heldBy(godunovData),
+                               kernels::operand<tensor::faceTraceNeighbor>(trace),
+                               kernels::operand<tensor::QInterpolated>(qInterpolated));
+    krnl.execute(side);
+  };
+  toPoints(0, tracePlus, qInterpolatedPlus);
+  toPoints(1, traceMinus, qInterpolatedMinus);
 
   constexpr auto Variant = configIdOf<Cfg>();
-  if constexpr (dr::PointwiseImpedances<Cfg>) {
+  if constexpr (dr::NodalImpedance<Cfg>) {
+    // the averaging weights belong to the points, and follow what both sides transport there
+    nodalTractionInterpolated<Cfg>(
+        nodalParams, qInterpolatedPlus, qInterpolatedMinus, tractionInterpolated);
+  } else if constexpr (dr::PointwiseImpedances<Cfg>) {
     // the averaging weights are those of each point, so the contraction the kernel below does with
     // one pair of matrices for the whole face is done point by point instead
     auto traction = init::tractionInterpolated<Cfg>::view::create(tractionInterpolated);
@@ -178,7 +255,7 @@ std::array<double, Cfg::NumSimulations>
       runtime::init::staticFrictionalWork::view(Variant, staticFrictionalWork);
   feKrnl.minusSurfaceArea = -0.5 * godunovData.doubledSurfaceArea;
 
-  if constexpr (Curvilinear<Cfg>) {
+  if constexpr (MayBeCurved<Cfg>) {
     // a face that may be curved weighs every point with its own surface Jacobian, which rides on
     // the traction there
     auto traction = init::tractionInterpolated<Cfg>::view::create(tractionInterpolated);
@@ -205,6 +282,7 @@ std::array<double, Cfg::NumSimulations>
 /// the copies of the faces hold.
 template <typename Cfg>
 void addFaultEnergies(const DynamicRupture::Layer& layer,
+                      const FaultSides::Storage& sides,
                       const GlobalData<Cfg>& global,
                       std::size_t simulationCount,
                       writer::EnergiesStorage& energies,
@@ -232,6 +310,7 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
   const auto* waveSpeedsPlus = layer.var<DynamicRupture::WaveSpeedsPlus>(Cfg());
   const auto* waveSpeedsMinus = layer.var<DynamicRupture::WaveSpeedsMinus>(Cfg());
   const auto* impedanceMatrices = layer.var<DynamicRupture::ImpedanceMatrices>(Cfg());
+  const auto* nodalImpedanceParams = layer.var<DynamicRupture::NodalImpedanceParams>(Cfg());
   const auto layerSize = layer.size();
 
 #if !NVHPC_AVOID_OMP
@@ -246,13 +325,17 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
       const auto& speedsPlus = waveSpeedsPlus[i];
       const auto& speedsMinus = waveSpeedsMinus[i];
 
-      const auto staticFrictionalWorkIncrease = computeStaticWork<Cfg>(timeDofsPlus[i],
-                                                                       timeDofsMinus[i],
-                                                                       faceInformation[i],
-                                                                       geometry,
-                                                                       impedanceMatrices[i],
-                                                                       drEnergyOutput[i].slip,
-                                                                       global);
+      const auto staticFrictionalWorkIncrease =
+          computeStaticWork<Cfg>(timeDofsPlus[i],
+                                 timeDofsMinus[i],
+                                 kernels::faultSideData<Cfg>(layer, sides, i, 0),
+                                 kernels::faultSideData<Cfg>(layer, sides, i, 1),
+                                 nodalImpedanceParams[i],
+                                 faceInformation[i],
+                                 geometry,
+                                 impedanceMatrices[i],
+                                 drEnergyOutput[i].slip,
+                                 global);
 
       const auto offset = faceInformation[i].copy * SimCount;
 
@@ -265,9 +348,9 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         // the weight of a point in an integral over the face: the quadrature weight, times the
         // surface Jacobian there where the face may be curved, and times the one of the whole face
         // below where it is plane
-        const double areaWeight = Curvilinear<Cfg> ? 1.0 : geometry.doubledSurfaceArea;
+        const double areaWeight = MayBeCurved<Cfg> ? 1.0 : geometry.doubledSurfaceArea;
         const auto pointWeight = [&](std::size_t point) -> double {
-          if constexpr (Curvilinear<Cfg>) {
+          if constexpr (MayBeCurved<Cfg>) {
             return init::quadweightsF64<Cfg>::Values[point] * geometry.surfaceJacobians[point];
           } else {
             return init::quadweightsF64<Cfg>::Values[point];
@@ -276,7 +359,7 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
         double potencyIncrease = 0.0;
         double momentIncrease = 0.0;
 
-        if constexpr (seissol::dr::CoupledImpedance<Cfg>) {
+        if constexpr (seissol::dr::FullFaultImpedance<Cfg>) {
           // The modulus turning potency into moment is d^T Gamma d with the fault-local
           // Christoffel matrix Gamma and the unit slip direction d, i.e. the contraction of the
           // moment tensor C_ijkl (n_k d_l + n_l d_k) / 2 with the source geometry. Both the
@@ -335,7 +418,8 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
           potencyIncrease *= areaWeight;
           momentIncrease *= areaWeight;
         } else {
-          // rho * cs^2 is the shear modulus of an isotropic solid
+          // rho * cs^2 is the shear modulus of an isotropic solid, for a damaged one that of its
+          // undamaged moduli
           const auto shearModulus = [&](std::size_t index) {
             const double muPlus = speedsPlus.density(index) * speedsPlus.sWaveVelocity(index) *
                                   speedsPlus.sWaveVelocity(index);
@@ -413,9 +497,10 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
 } // namespace
 
 FaultEnergies::FaultEnergies(DynamicRupture::Storage& faults,
+                             const FaultSides::Storage& sides,
                              GlobalDataStore& globalData,
                              FaultStop stop)
-    : faults_(faults), globalData_(globalData), stop_(stop),
+    : faults_(faults), sides_(sides), globalData_(globalData), stop_(stop),
       // the stop by the slip rates is on exactly when a finite time after the rupture is given
       stopBySlipRate_(stop.maxTimePostRupture < std::numeric_limits<double>::max()),
       stopByMomentRate_(stop.momentRateThreshold > 0) {}
@@ -440,11 +525,15 @@ void FaultEnergies::computeEnergies(writer::EnergiesStorage& energies, bool /*vo
   for (const auto& layer : faults_.leaves()) {
     dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
       using Cfg = decltype(cfg);
-      addFaultEnergies<Cfg>(layer,
-                            globalData_.onHost<Cfg>(),
-                            simulationCount_,
-                            energies,
-                            minTimeSinceSlipRateBelowThreshold_);
+      // (a material without faults has no fault face, see initializeDynamicRuptureMatrices)
+      if constexpr (model::MaterialOf<Cfg>::SupportsDR) {
+        addFaultEnergies<Cfg>(layer,
+                              sides_,
+                              globalData_.onHost<Cfg>(),
+                              simulationCount_,
+                              energies,
+                              minTimeSinceSlipRateBelowThreshold_);
+      }
     });
   }
 }

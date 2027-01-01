@@ -8,8 +8,8 @@
 # The media of material-interaction-solid-fluid.yaml the other way round: the
 # water in group 1, the near half of mat48, and the solid in group 2, the far
 # half, also as the isotropic stiffness tensor that an anisotropic configuration
-# reads. With the far half anisotropic, a run solves the same problem as with
-# the far half elastic.
+# reads and as the undamaged moduli of a damaged one. With the far half
+# anisotropic, a run solves the same problem as with the far half elastic.
 !Any
 components:
   - !GroupFilter
@@ -27,6 +27,17 @@ components:
         rho:    2700.0
         mu:     3.24e10
         lambda: 3.24e10
+        lambda0: 3.24e10
+        mu0:     3.24e10
+        gammaR:  3.7e10
+        xi0:     0.75
+        Cd:      0.0
+        eps_xx0: 0.0
+        eps_yy0: 0.0
+        eps_zz0: 0.0
+        eps_xy0: 0.0
+        eps_yz0: 0.0
+        eps_xz0: 0.0
         Qp:     120.0
         Qs:     60.0
         c11: 9.72e+10

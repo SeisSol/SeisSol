@@ -25,6 +25,10 @@ configuration. The companion samples the material as the one of
 that does not vary is carried as samples that agree. A curved face can lie
 between any two media, as a plane one (see :doc:`interface-flux`). On a GPU, the
 companions need ``DEVICE_CODEGEN=tensorforge``, as with ``MATERIAL_NODAL``.
+A damaged medium has a companion as well, whose scheme is its own: its flux is
+linear in what a cell transports, the volume term stays in the weak form, and a
+face takes its flux at its points with the normal there, a fault face included
+(see :doc:`damage`). The rest of this page is about the other media.
 
 A run names the configurations as before. A curved cell of the mesh computes in
 the companion of its configuration, and so does the cell on the other side of a

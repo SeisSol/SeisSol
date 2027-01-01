@@ -51,9 +51,14 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   /// time derivatives evaluated over the interval of the cell, into the scratch memory of the
   /// layer.
   void recordNeighborTraces();
+  /// The correctors of the faces: the four faces of every cell in one batch where the kernels take
+  /// the four at once (recordFusedFaceCorrectors), a batch per face else
+  /// (recordFaceCorrectorsByFace; see kernels::FusesFaces).
   void recordFaceCorrectors();
-  /// The correctors of the faces of a companion towards a medium of another kind (see
-  /// kernels::CoupledCorrector); `fluxTargets` has what the faces of each cell lift into.
+  void recordFusedFaceCorrectors();
+  void recordFaceCorrectorsByFace();
+  /// The correctors of the faces of a companion or a damaged solid towards a medium of another kind
+  /// (see kernels::CoupledCorrector); `fluxTargets` has what the faces of each cell lift into.
   void recordCoupledCorrectors(const std::vector<real*>& fluxTargets);
   void recordDynamicRuptureFluxes();
 
@@ -96,7 +101,7 @@ class NeighIntegrationRecorder : public AbstractRecorder {
   std::vector<Canonical*> fromCanonical_;
   std::vector<real*> converted_;
   // the same per family of the neighbors of other families (see model::familyIndex), with the
-  // coupling matrices of the faces but for a companion
+  // coupling matrices of the faces unless they take correctors of their own
   template <typename T>
   using PerFamily = std::array<std::vector<T>, model::FamilyCount>;
   PerFamily<Canonical*> fromCoupledCanonical_;

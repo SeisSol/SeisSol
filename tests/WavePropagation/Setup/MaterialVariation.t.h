@@ -46,12 +46,14 @@ namespace materialvariation {
 /// A value of the parameter `name` as rocks and the fluids in them have it.
 inline double valueOf(const std::string& name) {
   static const std::unordered_map<std::string, double> Values{
-      {"rho", 2700.0},   {"mu", 3.2e10},          {"lambda", 3.1e10},   {"Qp", 120.0},
-      {"Qs", 60.0},      {"rho_fluid", 1040.0},   {"bulk_solid", 8e10}, {"bulk_fluid", 2.5e9},
-      {"porosity", 0.2}, {"permeability", 6e-13}, {"viscosity", 1e-3},  {"tortuosity", 3.0},
-      {"c11", 9.5e10},   {"c22", 9.5e10},         {"c33", 9.5e10},      {"c44", 3.2e10},
-      {"c55", 3.2e10},   {"c66", 3.2e10},         {"c12", 3.1e10},      {"c13", 3.1e10},
-      {"c23", 3.1e10}};
+      {"rho", 2700.0},    {"mu", 3.2e10},          {"lambda", 3.1e10},   {"Qp", 120.0},
+      {"Qs", 60.0},       {"rho_fluid", 1040.0},   {"bulk_solid", 8e10}, {"bulk_fluid", 2.5e9},
+      {"porosity", 0.2},  {"permeability", 6e-13}, {"viscosity", 1e-3},  {"tortuosity", 3.0},
+      {"c11", 9.5e10},    {"c22", 9.5e10},         {"c33", 9.5e10},      {"c44", 3.2e10},
+      {"c55", 3.2e10},    {"c66", 3.2e10},         {"c12", 3.1e10},      {"c13", 3.1e10},
+      {"c23", 3.1e10},    {"lambda0", 3.1e10},     {"mu0", 3.2e10},      {"gammaR", 3.6e10},
+      {"xi0", -0.75},     {"Cd", 1e-10},           {"eps_xx0", -3e-4},   {"eps_yy0", -2e-4},
+      {"eps_zz0", -4e-4}, {"eps_xy0", 5e-5},       {"eps_yz0", 4e-5},    {"eps_xz0", 3e-5}};
   const auto found = Values.find(name);
   return found == Values.end() ? 0.0 : found->second;
 }

@@ -8,8 +8,8 @@
 # A fault between a solid without pores, that of material-elastic.yaml (group 1,
 # x < 0), and the softer porous one of material-fault1d-poroelastic.yaml
 # (group 2), whose density relaxes within the band of the rupture. The solid is
-# given to an elastic, a viscoelastic and an anisotropic configuration alike, as
-# in material-interaction-solid-solid.yaml.
+# given to an elastic, a viscoelastic, an anisotropic and a damaged configuration
+# alike, as in material-interaction-solid-solid.yaml.
 !Any
 components:
   - !GroupFilter
@@ -19,6 +19,17 @@ components:
         rho:    2700.0
         mu:     3.24e10
         lambda: 3.24e10
+        lambda0: 3.24e10
+        mu0:     3.24e10
+        gammaR:  3.7e10
+        xi0:     0.75
+        Cd:      0.0
+        eps_xx0: 0.0
+        eps_yy0: 0.0
+        eps_zz0: 0.0
+        eps_xy0: 0.0
+        eps_yz0: 0.0
+        eps_xz0: 0.0
         Qp:     120.0
         Qs:     60.0
         c11: 9.72e+10

@@ -182,7 +182,26 @@ class ADERDGBase(ABC):
         )
 
         self.I = OptionalDimTensor(
-            "I", "s", multipleSimulations, 0, qShape, alignStride=True
+            "I",
+            "s",
+            multipleSimulations,
+            0,
+            (self.num3DBasisFunctions(), self.numTransportQuantities()),
+            spp=self.transportSpp(),
+            alignStride=True,
+        )
+
+        # What a cell hands a coarser neighbour, which is the same tensor one
+        # cluster step further out. A second name for the same shape, because
+        # the accumulation reads one and writes the other.
+        self.IAccumulated = OptionalDimTensor(
+            "IAccumulated",
+            "s",
+            multipleSimulations,
+            0,
+            (self.num3DBasisFunctions(), self.numTransportQuantities()),
+            spp=self.transportSpp(),
+            alignStride=True,
         )
 
         Aplusminus_spp = self.flux_solver_spp()
@@ -266,6 +285,9 @@ class ADERDGBase(ABC):
         )
         self.db.update(projectFaceQuadTo3m)
 
+        # Into and out of the state: the free-surface displacement integrates
+        # the velocity of the state itself, so this one stays with the
+        # quantity layout.
         selectVelocitySpp = self.mapToVelocities()[:, :3]
         self.selectVelocity = Tensor(
             "selectVelocity",
@@ -273,6 +295,20 @@ class ADERDGBase(ABC):
             selectVelocitySpp,
             CSCMemoryLayout,
         )
+
+        # The same selection out of what crossed a face rather than out of the
+        # state. One object where the two layouts agree, so that nothing about
+        # a solver with a linear flux changes -- not even a name in the pool.
+        if self.transportMatchesQuantities():
+            self.selectVelocityTransported = self.selectVelocity
+        else:
+            transportedSpp = self.extractVelocities().T[:, :3]
+            self.selectVelocityTransported = Tensor(
+                "selectVelocityTransported",
+                transportedSpp.shape,
+                transportedSpp,
+                CSCMemoryLayout,
+            )
 
         # The traction weights are computed per fault face from the impedances
         # (DynamicRuptureMatrices), or per point of it where the material varies
@@ -369,6 +405,112 @@ class ADERDGBase(ABC):
         frame into the one of a face."""
         return rotation_spp(self.inverseRotationBlocks())
 
+    def fusedInterpolationStatements(self, coeffs, extraCoeffs):
+        """Time evaluation of everything a face reads, as statements leaving
+        the result in `I`.
+
+        Empty here: what a face reads is the state, so the sum over the state's
+        own expansion is the whole of it and the rupture module writes it
+        inline, without a tensor in between.
+        """
+        return []
+
+    def drFluxSolverStatements(self, fluxScale, fluxSolver):
+        """How a fault's flux solver is built, where the star matrix does not
+        build it. Empty here: the Godunov flux of a state is the star matrix
+        rotated, and that is what the rupture module writes."""
+        return []
+
+    def accumulateStatements(self):
+        """How one step's integrals fold into what a coarser cluster has.
+
+        Every column is a time integral, so every column is a sum.
+        """
+        return [self.IAccumulated["kp"] <= self.IAccumulated["kp"] + self.I["kp"]]
+
+    def addAccumulate(self, generator, targets):
+        """The accumulation of a step into a coarser cluster's buffer.
+
+        A kernel rather than a loop so that the two paths run the same
+        arithmetic, and so that a solver whose columns are not all sums says
+        so once, here, instead of in each of them.
+        """
+        for target in targets:
+            prefix = generate_kernel_name_prefix(target)
+            generator.add(
+                f"{prefix}accumulateIntegrals",
+                self.accumulateStatements(),
+                target=target,
+            )
+
+    def addTransport(self, generator, targets):
+        """The operator the derivative recursion transports by, per step.
+
+        There is nothing to assemble for a solver whose flux is linear: the
+        operator is the one the cell was set up with, and it is the same at
+        every step. Only a material whose moduli follow the state has to
+        linearize about where the cell currently is, and it says so by
+        overriding this.
+        """
+
+    def addStateToTransport(self, generator, targets):
+        """What a cell transports, at one instant, from its state at that
+        instant.
+
+        Not a timestep: nothing marches and nothing is integrated. Where the
+        two layouts coincide it is a copy, and that is every solver whose flux
+        is linear. Where they do not, the transported tensor holds quantities
+        that are functions of the state -- a stress, most of all -- and the
+        material says how they are formed.
+        """
+        for target in targets:
+            prefix = generate_kernel_name_prefix(target)
+            generator.add(
+                f"{prefix}stateToTransport",
+                self.I["kp"] <= self.Q["kp"],
+                target=target,
+            )
+
+    def addTransportToState(self, generator, targets):
+        """The state of a cell, read back out of what it transports.
+
+        The inverse of :meth:`addStateToTransport` on the quantities the two
+        layouts have in common, which for a solver whose flux is linear is all
+        of them. A reader that wants the state at an instant has to go through
+        this: what a predictor reconstructs is the transported tensor, and
+        reading that through the state's view takes one quantity for another
+        wherever the two layouts differ.
+        """
+        for target in targets:
+            prefix = generate_kernel_name_prefix(target)
+            generator.add(
+                f"{prefix}transportToState",
+                self.Q["kp"] <= self.I["kp"],
+                target=target,
+            )
+
+    def transportTinv(self):
+        """The inverse rotation a face applies to what crosses it.
+
+        Always a tensor of its own, so that the kernels and the code binding
+        them name one thing. Its pattern is the rotation of the state
+        wherever the two layouts coincide, which is every solver whose flux
+        is linear.
+        """
+        if not hasattr(self, "_transportTinv"):
+            spp = self.transportTransformationInvSpp()
+            self._transportTinv = Tensor("transportTinv", spp.shape, spp=spp)
+        return self._transportTinv
+
+    def transportTransformationInvSpp(self):
+        """Inverse rotation over what a cell transports.
+
+        A face rotates what crosses it, and what crosses it is the transported
+        tensor rather than the state. Where the two coincide this is the
+        rotation of the state, which is every solver whose flux is linear.
+        """
+        return rotation_spp(self.transportBlocks())
+
     #: The three directional star matrices share one sparsity pattern.
     StarClones = {"star": ["star(0)", "star(1)", "star(2)"]}
 
@@ -423,6 +565,7 @@ class ADERDGBase(ABC):
         # the build got as far as the nodal configuration
         self.nodalMaterial = False
         self.nodalFaceFlux = False
+        self.interface = None
         self.narrowDerivatives = False
         # the points the operator is formed at: the barycentre, where it is one
         # per cell; the nodal configuration replaces it with its point set
@@ -1322,7 +1465,9 @@ class ADERDGBase(ABC):
             zero_tolerance=self.TraceZeroTolerance,
         )["faceTraceMatrix"]
         self.traceReflection = self._configureTraceReflection()
-        shape = (modes, self.numQuantities())
+        # the trace of what a cell transports, which is its state wherever the
+        # flux is linear in it
+        shape = (modes, self.numTransportQuantities())
         self.faceTrace = OptionalDimTensor(
             "faceTrace", self.Q.optName(), self.Q.optSize(), self.Q.optPos(), shape
         )
@@ -1334,14 +1479,7 @@ class ADERDGBase(ABC):
             shape,
         )
         if self.nodalMaterial:
-            # the jump read at the points of the face
-            self.traceToFace = tensor_from_constant_expression(
-                "traceToFace",
-                self.db.V2mToFaceQuad[self.t("nm")],
-                target_indices=self.t("nm"),
-                tensor_args={"alignStride": self.alignStride("traceToFace")},
-                zero_tolerance=1e-14,
-            )
+            self._configureTraceToFace()
             self.traceJump = self.nodalTemporary("traceJump", shape)
             if self.nodalFaceFlux:
                 # one set of scalars per face: the corrector applies them to the
@@ -1376,6 +1514,17 @@ class ADERDGBase(ABC):
             self.traceJump = self.nodalTemporary("traceJump", shape)
         if any(self.fusesFaces(target) for target in self.kwargs.get("targets") or []):
             self._configureFusedFaces()
+
+    def _configureTraceToFace(self):
+        """The operator that reads a trace, or the jump of two, at the points of
+        the face."""
+        self.traceToFace = tensor_from_constant_expression(
+            "traceToFace",
+            self.db.V2mToFaceQuad[self.t("nm")],
+            target_indices=self.t("nm"),
+            tensor_args={"alignStride": self.alignStride("traceToFace")},
+            zero_tolerance=1e-14,
+        )
 
     def _faceOperator(self, name, matrix, args):
         """An operator of the traces formed from the matrix files, without the
@@ -1461,7 +1610,7 @@ class ADERDGBase(ABC):
         for every cell.
         """
         modes = self.num2DBasisFunctions()
-        shape = (modes, self.numQuantities())
+        shape = (modes, self.numTransportQuantities())
         self.faceTraces, self.faceTracesNeighbor = (
             [
                 OptionalDimTensor(
@@ -1481,7 +1630,7 @@ class ADERDGBase(ABC):
                 self.Q.optName(),
                 self.Q.optSize(),
                 self.Q.optPos(),
-                (modes, self.numQuantities(), 4),
+                (modes, self.numTransportQuantities(), 4),
             )
             stack = np.stack(
                 [
@@ -1762,11 +1911,13 @@ class ADERDGBase(ABC):
             tables.append(self.extendedQTensor())
         return tables
 
-    def faceTraceAtTime(self, coefficients):
+    def faceTraceAtTime(self, coefficients, extraCoefficients=None):
         """The trace of the field over an interval, or at an instant, from the
         traces of its time derivatives: the Taylor expansion the predictor
         evaluates in the volume, one scalar of `coefficients` per derivative,
-        the same the volume is evaluated with."""
+        the same the volume is evaluated with. `extraCoefficients` are those of
+        the expansion of what a solver transports beyond its state, which only
+        such a solver reads (see NonLinearCK)."""
         expansion = None
         for coefficient, trace in zip(coefficients, self.faceDerivativeTraces()):
             term = coefficient * trace["mq"]
@@ -1982,6 +2133,19 @@ class ADERDGBase(ABC):
                 if entry.dim == 0
             }
         )
+
+    def pointwiseFaultFlux(self, numPoints):
+        """The operands of a lift a fault face carries per point that is not
+        the one faultFluxCoefficients states (see the codegen
+        dynamic_rupture.py, pointwiseLift): structures, coefficients and the
+        temporary of their product. None, for every solver whose lift is that
+        one or the one matrix per side."""
+        return None
+
+    def pointwiseFaultFluxCount(self):
+        """How many scalars the lift of a fault face reads at each of its
+        points: those of faultFluxCoefficients, or those of pointwiseFaultFlux."""
+        return len(self.faultFluxCoefficients())
 
     def nodalTemporary(self, name, shape, pattern=None):
         """A temporary of the nodal path.
@@ -2739,23 +2903,12 @@ class ADERDGBase(ABC):
         return []
 
     def mapToVelocities(self):
-        """The transpose of extractVelocities, which the kernels multiply from the
-        right."""
-        return self.extractVelocities().T
+        """Into the state: where a fault's imposed velocity is added."""
+        return velocity_selector(self.quantityBlocks()).T
 
     def mapToTractions(self):
-        """The transpose of extractTractions, which the kernels multiply from the right."""
-        return self.extractTractions().T
-
-    def tractionMatrixSpp(self):
-        """Sparsity pattern of the traction averaging matrices b+ and b-.
-
-        Entry (q, p) is the weight with which quantity q of one side enters component p of the
-        interface traction, so the pattern is the transpose of extractTractions, restricted to
-        the three components the frictional work is computed with. Materials whose impedance is
-        not diagonal reach more rows and override this.
-        """
-        return self.mapToTractions()[:, :3]
+        """Into the state: where a fault's imposed traction is added."""
+        return traction_selector(self.quantityBlocks()).T
 
     @abstractmethod
     def primaryGroups(self):
@@ -2778,6 +2931,69 @@ class ADERDGBase(ABC):
     def extendedBlocks(self):
         """Layout the face rotation operates on."""
         return self.quantityBlocks()
+
+    def transportStrainOffset(self):
+        """Where the strain sits along the quantity axis of what a cell
+        transports. The number of transported quantities where a material
+        does not write its rheology in one, which is all of them here."""
+        return self.numTransportQuantities()
+
+    def transportBoundColumn(self):
+        """Which column carries the bound a face scales its dissipation with.
+
+        The number of transported quantities where there is none, which is
+        every solver whose face reads a wave speed out of the material.
+        """
+        return self.numTransportQuantities()
+
+    def transportInternalOffset(self):
+        """Where the groups of the state that carry no flux begin, for a solver
+        that transports them anyway. Zero where there are none."""
+        leading = self.transportStateExtent()
+        names = {group.name for group in self.primaryGroups()}
+        for block in self.transportBlocks():
+            if block.offset >= leading and block.group.name in names:
+                return block.offset
+        return 0
+
+    def transportBlocks(self):
+        """Layout of the time-integrated quantities, i.e. of :attr:`I`.
+
+        A solver whose flux is nonlinear in the state carries more across a
+        face than the state itself, because the integral of a nonlinear flux is
+        not the flux of the integrated state. What it carries is described
+        here; for everyone else the two coincide.
+        """
+        return self.quantityBlocks()
+
+    def numTransportQuantities(self):
+        """The number of quantities that a cell hands to its neighbors (see
+        transportBlocks)."""
+        return total_extent(self.transportBlocks())
+
+    def materialParameterNames(self):
+        """Material parameters the kernels read per element, in the order they
+        sit in the tensor that carries them. Empty where a material's
+        parameters reach the kernels as scalars."""
+        return []
+
+    def transportStateExtent(self):
+        """Quantities the transported tensor shares with the state, and in the
+        same order. Where the two layouts coincide, that is all of them."""
+        return self.numQuantities()
+
+    def transportSpp(self):
+        """Sparsity of :attr:`I`. Dense unless a solver says otherwise."""
+        return None
+
+    def transportMatchesQuantities(self):
+        """Whether :attr:`I` is laid out like :attr:`Q`.
+
+        Where it is not, a tensor shaped by the quantity layout cannot be
+        contracted with the integrals, and the kernels that do so are not
+        available.
+        """
+        return self.numTransportQuantities() == self.numQuantities()
 
     def inverseRotationBlocks(self):
         """Layout the inverse face rotation operates on. It need not match the
@@ -2806,14 +3022,23 @@ class ADERDGBase(ABC):
         return role_offset(self.quantityBlocks(), FaceRole.VELOCITY)
 
     def extractVelocities(self):
-        """The matrix that picks the velocities in the frame of a face out of the
-        quantities of Q."""
-        return velocity_selector(self.quantityBlocks())
+        """Out of what crossed a face, which is the transported tensor -- the
+        state wherever the two coincide."""
+        return velocity_selector(self.transportBlocks())
 
     def extractTractions(self):
-        """The matrix that picks the tractions on a face, in its frame, out of the
-        quantities of Q."""
-        return traction_selector(self.quantityBlocks())
+        """Out of what crossed a face. See extractVelocities."""
+        return traction_selector(self.transportBlocks())
+
+    def tractionMatrixSpp(self):
+        """Sparsity pattern of the traction averaging matrices b+ and b-.
+
+        Entry (q, p) is the weight with which quantity q of one side enters component p of the
+        interface traction, so the pattern is the transpose of extractTractions, restricted to
+        the three components the frictional work is computed with. Materials whose impedance is
+        not diagonal reach more rows and override this.
+        """
+        return self.extractTractions().T[:, :3]
 
     @abstractmethod
     def numExtendedQuantities(self):
@@ -2843,36 +3068,42 @@ class ADERDGBase(ABC):
             "QcorrNeighbor", flux_solver_spp.shape, spp=flux_solver_spp
         )
 
-        fluxScale = Scalar("fluxScale")
-        computeFluxSolverLocal = (
-            self.AplusT["ij"]
-            <= fluxScale
-            * self.Tinv["ki"]
-            * (
-                self.QgodLocal["kq"] * self.starMatrixSetup(0)["ql"]
-                + self.QcorrLocal["kl"]
+        # A Godunov state is a state, so the solver it builds maps the state
+        # onto itself. Where a cell transports more than that, the flux solver
+        # is wider than the rotation and is assembled from the flux instead.
+        if self.transportMatchesQuantities():
+            fluxScale = Scalar("fluxScale")
+            computeFluxSolverLocal = (
+                self.AplusT["ij"]
+                <= fluxScale
+                * self.Tinv["ki"]
+                * (
+                    self.QgodLocal["kq"] * self.starMatrixSetup(0)["ql"]
+                    + self.QcorrLocal["kl"]
+                )
+                * self.T["jl"]
             )
-            * self.T["jl"]
-        )
-        generator.add(
-            "computeFluxSolverLocal", computeFluxSolverLocal, attrs=cold_kernel_attrs()
-        )
+            generator.add(
+                "computeFluxSolverLocal",
+                computeFluxSolverLocal,
+                attrs=cold_kernel_attrs(),
+            )
 
-        computeFluxSolverNeighbor = (
-            self.AminusT["ij"]
-            <= fluxScale
-            * self.Tinv["ki"]
-            * (
-                self.QgodNeighbor["kq"] * self.starMatrixSetup(0)["ql"]
-                + self.QcorrNeighbor["kl"]
+            computeFluxSolverNeighbor = (
+                self.AminusT["ij"]
+                <= fluxScale
+                * self.Tinv["ki"]
+                * (
+                    self.QgodNeighbor["kq"] * self.starMatrixSetup(0)["ql"]
+                    + self.QcorrNeighbor["kl"]
+                )
+                * self.T["jl"]
             )
-            * self.T["jl"]
-        )
-        generator.add(
-            "computeFluxSolverNeighbor",
-            computeFluxSolverNeighbor,
-            attrs=cold_kernel_attrs(),
-        )
+            generator.add(
+                "computeFluxSolverNeighbor",
+                computeFluxSolverNeighbor,
+                attrs=cold_kernel_attrs(),
+            )
 
         stiffnessTensor = Tensor("stiffnessTensor", (3, 3, 3, 3))
         direction = Tensor("direction", (3,))
@@ -2887,20 +3118,25 @@ class ADERDGBase(ABC):
         self.addEnergyProducts(generator)
 
     def addEnergyProducts(self, generator):
-        """Mass-matrix moments of Q, used by the volume energy output.
+        """Mass-form moments of what a cell transports, for the volume energy.
 
-        momentQ[0,J]  == \\int_{T_ref} Q_J
-        momentQQ[I,J] == \\int_{T_ref} Q_I Q_J
+        momentQ[0,J]   == \\int_{T_ref} I_J
+        momentQQ[I,J]  == \\int_{T_ref} I_I I_J
 
-        Multiply by the Jacobi determinant to obtain the physical integral. Both
-        are exact, as opposed to evaluating at quadrature points, and in double
-        precision (see Widening): the energies are sums of them that may cancel,
-        e.g. the energy of the shear in a cell under a large pressure.
+        Both of the transported tensor I, which is the state where the flux is
+        linear in it; a solver that transports more than its state has the
+        energies taken of what it transports (its stress, above all).
+
+        Multiply by the Jacobi determinant to obtain the physical integral.
+        Both are exact, as opposed to evaluating at quadrature points, and in
+        double precision (see Widening): the energies are sums of them that may
+        cancel, e.g. the energy of the shear in a cell under a large pressure.
 
         Note: this lives in ADERDGBase (not LinearCK), because the
         viscoelastic2 generator derives directly from ADERDGBase and would
         otherwise not get the kernels at all.
         """
+        extent = self.numTransportQuantities()
         widening = self.widening()
         M3 = widening.constant(self.db.M3)
 
@@ -2911,10 +3147,10 @@ class ADERDGBase(ABC):
         # which turns the kernel from an nb x nq product into an nq one.
         momentQ = OptionalDimTensor(
             "momentQ",
-            self.Q.optName(),
-            self.Q.optSize(),
-            self.Q.optPos(),
-            (1, self.numQuantities()),
+            self.I.optName(),
+            self.I.optSize(),
+            self.I.optPos(),
+            (1, extent),
             alignStride=True,
             datatype=widening.datatype,
         )
@@ -2924,25 +3160,25 @@ class ADERDGBase(ABC):
             integrals = M3["Ij"].subselect("I", 0)
         generator.add(
             "momentQCompute",
-            momentQ["IJ"] <= integrals * widening.term(self.Q["jJ"]),
+            momentQ["IJ"] <= integrals * widening.term(self.I["jJ"]),
             attrs=cold_kernel_attrs(),
         )
 
-        # The fused-simulation index 's' occurs in the result and in both Q
+        # The fused-simulation index 's' occurs in the result and in both
         # factors, i.e. it is a batch index. yateto handles that as of
         # <yateto batch-index fix>; without it this asserts in the GEMM factory.
         momentQQ = OptionalDimTensor(
             "momentQQ",
-            self.Q.optName(),
-            self.Q.optSize(),
-            self.Q.optPos(),
-            (self.numQuantities(), self.numQuantities()),
+            self.I.optName(),
+            self.I.optSize(),
+            self.I.optPos(),
+            (extent, extent),
             datatype=widening.datatype,
         )
-        Q, copyQ = widening.copy(self.Q)
+        I, copyI = widening.copy(self.I)
         generator.add(
             "momentQQCompute",
-            copyQ + [momentQQ["IJ"] <= M3["ij"] * Q["iI"] * Q["jJ"]],
+            copyI + [momentQQ["IJ"] <= M3["ij"] * I["iI"] * I["jJ"]],
             attrs=cold_kernel_attrs(),
         )
 
@@ -2965,6 +3201,14 @@ class ADERDGBase(ABC):
 
     def add_include_tensors(self, include_tensors):
         """Adds the matrices that the C++ code reads although no kernel uses them."""
+        if not self.transportMatchesQuantities():
+            # The Godunov state of a solver that transports more than its
+            # state is not assembled, so nothing pulls these in by use -- and
+            # the setup of every material is compiled whatever the material.
+            include_tensors.add(self.QgodLocal)
+            include_tensors.add(self.QgodNeighbor)
+            include_tensors.add(self.QcorrLocal)
+            include_tensors.add(self.QcorrNeighbor)
         include_tensors.add(self.db.samplingDirections)
         include_tensors.add(self.db.M2inv)
         include_tensors.add(self.db.ET)

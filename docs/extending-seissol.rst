@@ -67,7 +67,10 @@ own, ``src/WavePropagation/Solver/<kind of solver>/``, named after its kind (e.g
    (the concept ``SolverC``).
 
 ``Setup.h``
-   What its setup adds to that of the materials.
+   What its setup adds to that of the materials, among it the pair of flux solvers of a face: from a
+   Godunov state where its flux is the flux of its state (``assembleGodunovFaceFlux``, which the
+   linear solvers take from ``WavePropagation/Solver/GodunovFaceFlux.h``), or from a table of its
+   own (``FluxSolverFromTable`` in ``Solver.h``; ``assembleTabulatedFaceFlux`` of NonLinearCK).
 
 ``Storage.h`` (if it keeps variables of its own)
    ``addStorage``, which adds its variables to the storage of the cells, and ``setScratchpadSizes``,
@@ -78,12 +81,29 @@ own, ``src/WavePropagation/Solver/<kind of solver>/``, named after its kind (e.g
    (``WavePropagation/Solver/SolverBatches.h``): what its time and volume integrals, the fluxes into
    its cells and the analytical boundary take besides.
 
-On a device, a kernel takes a batch of cells, and finds the data of a cell through tables of pointers.
-A kernel that runs over all cells of a layer, in the order of the layer, needs none for what a cell
-holds itself: its operands can be stated by the number of the cell (``overLayer`` in
-``codegen/kernels/aderdg/aderdg.py``), which the generator does where the device code generator can
-(TensorForge from version 8 of the interface of yateto on). ``SEISSOL_BIND_BATCH``
-(``Core/Memory/Batch/BatchData.h``) hands a kernel whichever of the two it takes.
+Which tensors a generated kernel asks for depends on the material, the order, and on how a cell
+carries its material. So a kernel lists its operands itself, and the solver only says where they are
+(``Core/Kernels/Operands.h``):
+
+.. code-block:: cpp
+
+   kernels::bindOperands<Cfg>(krnl,
+                              kernels::operand<tensor::Q>(data.template get<LTS::Dofs>()),
+                              kernels::operand<tensor::I>(timeIntegrated),
+                              kernels::heldBy(data.template get<LTS::LocalIntegration>()));
+
+A record of a storage has a function ``at`` for every tensor it holds (e.g. ``LocalIntegrationData``
+in ``WavePropagation/Solver/CellData.h``), so a new term of a kernel needs its data in the record and
+an ``at`` next to it, but no change where the kernel runs. An operand that no source has does not
+compile, and a source may have more than a kernel asks for.
+
+On a device, a kernel takes a batch of cells: ``kernels::bindOperandsBatched`` takes the variables of
+the batch in the place of the addresses, and ``kernels::runBatched`` runs the kernel. A kernel finds
+the data of a cell through tables of pointers. One that runs over all cells of a layer, in the order
+of the layer, needs none for what a cell holds itself: its operands can be stated by the number of
+the cell (``overLayer`` in ``codegen/kernels/aderdg/aderdg.py``), which the generator does where the
+device code generator can (TensorForge from version 8 of the interface of yateto on). The binder
+hands a kernel whichever of the two it takes.
 
 Its sources go into ``WavePropagation/CMakeLists.txt``, with a compile definition
 ``SEISSOL_KERNELS_<SOLVER>``, and its generated kernels into ``codegen``; its name and kind go into
@@ -92,6 +112,12 @@ the list of the solvers (``SEISSOL_SOLVERS`` and ``SEISSOL_SOLVER_TYPE_<solver>`
 build generates its kind of solver, its name, the selection of the solver of a configuration, and
 the lists of the configurations of every solver (``SEISSOL_FOR_EACH_CONFIG_<SOLVER>``), with which
 the kernels of the solver instantiate themselves.
+
+A build may hold the configurations of any one solver alone, and the setups of only the solvers it
+holds. So the code that all configurations share names the kernels and tensors of some solvers only
+where every build declares them (``declarationsKernels`` and ``optionalTensors`` in
+``codegen/generate.py``), and runs them through what the solvers keep in their own files; the
+sanitizer CI builds the damaged material alone for that.
 
 A feature
 ---------

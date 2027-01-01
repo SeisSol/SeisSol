@@ -16,6 +16,7 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -28,7 +29,7 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/CoupledCorrector.h"
 #include "WavePropagation/Solver/FaceTraces.h"
-#include "WavePropagation/Solver/StarOperands.h"
+#include "WavePropagation/Solver/FaultFluxes.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/Solver/WeightAdjustment.h"
 
@@ -40,8 +41,6 @@
 #include <utility>
 
 #ifdef ACL_DEVICE
-#include "Core/Memory/Batch/BatchData.h"
-#include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #endif
 
@@ -70,7 +69,8 @@ template <typename Cfg>
 void Neighbor<Cfg>::computeNeighborsIntegral(
     LTS::Ref<Cfg>& data,
     const std::array<const real*, Cell::NumFaces>& neighborTraces,
-    const std::array<const real*, Cell::NumFaces>* coupledTraces) {
+    const std::array<const real*, Cell::NumFaces>* coupledTraces,
+    double timeStepWidth) {
   // The corrector family is indexed by the face: a cell works in its own parametrisation of the
   // face and reads the neighbor's trace through the reflection of the face. The face orientation
   // index is not part of it, since the canonical vertex numbering pins it to zero on every interior
@@ -78,7 +78,6 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
   static_assert(std::size(kernel::faceCorrector<Cfg>::ExecutePtrs) == Cell::NumFaces);
 
   assert(reinterpret_cast<uintptr_t>(data.template get<LTS::Dofs>()) % Vectorsize == 0);
-  const auto& cellDrMapping = data.template get<LTS::DRMapping>();
 
   // added to the DOFs once, for the reason given in Local::computeIntegral
   alignas(Alignment) real update[tensor::Q<Cfg>::size()]{};
@@ -87,32 +86,21 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
   // integral started, and applies the inverse weight once they are all in (WeightAdjustable)
   const bool weightAdjusted =
       WeightAdjustable<Cfg> && data.template get<LTS::CellInformation>().weightAdjusted;
-  real* fluxTarget = weightAdjusted ? data.template get<LTS::FluxBuffer>() : update;
+  const auto target =
+      kernels::operand<tensor::Q>(weightAdjusted ? data.template get<LTS::FluxBuffer>() : update);
 
-  kernel::faceCorrector<Cfg> correctorKrnl = correctorKrnlPrototype_;
-  correctorKrnl.Q = fluxTarget;
-  kernels::applyFaceCorrectors<Cfg>(correctorKrnl, neighborTraces, data, coupledTraces);
+  kernels::applyFaceCorrectors<Cfg>(
+      correctorKrnlPrototype_, target, neighborTraces, data, coupledTraces);
   if (coupledTraces != nullptr) {
-    coupledCorrector_.apply(data, *coupledTraces, [&](auto& krnl) { krnl.Q = fluxTarget; });
+    coupledCorrector_.apply(data, *coupledTraces, timeStepWidth, target);
   }
-
   // the flux the fault supplies on its faces
-  for (std::size_t face = 0; face < Cell::NumFaces; face++) {
-    if (data.template get<LTS::CellInformation>().faceTypes[face] == FaceType::DynamicRupture) {
-      assert(reinterpret_cast<uintptr_t>(cellDrMapping[face].godunov) % Vectorsize == 0);
+  kernels::applyFaultFluxes<Cfg>(drKrnlPrototype_, target, data);
 
-      dynamicRupture::kernel::nodalFlux<Cfg> drKrnl = drKrnlPrototype_;
-      kernels::bindFaultFluxOperands<Cfg>(drKrnl, cellDrMapping[face].fluxSolver);
-      drKrnl.QInterpolated = cellDrMapping[face].godunov;
-      drKrnl.Q = fluxTarget;
-      drKrnl.execute(cellDrMapping[face].side, cellDrMapping[face].faceRelation);
-    }
-  }
-
-  real* dofs = data.template get<LTS::Dofs>();
   if (weightAdjusted) {
-    weightAdjustment_.apply(data, [&](auto& krnl) { krnl.Q = update; });
+    weightAdjustment_.apply(data, kernels::operand<tensor::Q>(update));
   }
+  real* dofs = data.template get<LTS::Dofs>();
 #pragma omp simd
   for (std::size_t i = 0; i < tensor::Q<Cfg>::size(); ++i) {
     dofs[i] += update[i];
@@ -122,71 +110,21 @@ void Neighbor<Cfg>::computeNeighborsIntegral(
 template <typename Cfg>
 void Neighbor<Cfg>::computeBatchedNeighborsIntegral(
     SEISSOL_GPU_PARAM recording::ConditionalTable& table,
-    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
+    SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime,
+    SEISSOL_GPU_PARAM double timeStepWidth) {
 #ifdef ACL_DEVICE
-  static_assert(std::size(dynamicRupture::kernel::gpu_nodalFlux<Cfg>::ExecutePtrs) ==
-                *seissol::recording::DrFaceRelations::Count);
-
   using namespace seissol::recording;
 
   // the corrector of every face, into what the faces of the cells lift into (FluxTarget)
-  kernels::applyFaceCorrectorsBatched<Cfg>(
-      deviceCorrectorsKrnlPrototype_, table, runtime, [](auto& krnl, auto& entry) {
-        SEISSOL_BIND_BATCH(
-            krnl, Q, entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getBatchData(), 0);
-      });
-  coupledCorrector_.applyBatched(table, runtime, [](auto& krnl, auto& entry) {
-    krnl.Q = entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
-  });
-
-  // the flux the fault supplies on its faces; the face relations of one face are different cells
-  dynamicRupture::kernel::gpu_nodalFlux<Cfg> drKrnl = deviceDrKrnlPrototype_;
-  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    // the side is the minor index here, cf. the NeighIntegrationRecorder
-    const auto keyOf = [&](std::size_t i) {
-      return ConditionalKey(
-          *KernelNames::NeighborFlux, *FaceKinds::DynamicRupture, face, face + Cell::NumFaces * i);
-    };
-    // only the face relations with cells get a branch, and so a node in a graph
-    runtime.envMany(
-        *DrFaceRelations::PerFace,
-        [&](void* stream, size_t i) {
-          const auto faceRelation = face + Cell::NumFaces * i;
-          const ConditionalKey key = keyOf(i);
-
-          if (table.contains(key)) {
-            auto& entry = table[key];
-
-            const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
-            drKrnl.numElements = numElements;
-
-            kernels::bindFaultFluxOperandsBatched<Cfg>(
-                drKrnl,
-                const_cast<const real**>(
-                    entry.get<real*>(inner_keys::Wp::Id::FluxSolver)->getDeviceDataPtr()));
-            drKrnl.QInterpolated = const_cast<const real**>(
-                entry.get<real*>(inner_keys::Wp::Id::Godunov)->getDeviceDataPtr());
-            drKrnl.Q = entry.get<real*>(inner_keys::Wp::Id::FluxTarget)->getDeviceDataPtr();
-
-            real* tmpMem = reinterpret_cast<real*>(device_.api().allocMemAsync(
-                seissol::dynamicRupture::kernel::gpu_nodalFlux<Cfg>::TmpMaxMemRequiredInBytes *
-                    numElements,
-                stream));
-            drKrnl.linearAllocator.initialize(tmpMem);
-
-            drKrnl.streamPtr = stream;
-            (drKrnl.*
-             seissol::dynamicRupture::kernel::gpu_nodalFlux<Cfg>::ExecutePtrs[faceRelation])();
-            device_.api().freeMemAsync(reinterpret_cast<void*>(tmpMem), stream);
-          }
-        },
-        [&](size_t i) { return table.contains(keyOf(i)); });
-  }
+  const auto target = kernels::operand<tensor::Q>(inner_keys::Wp::Id::FluxTarget);
+  kernels::applyFaceCorrectorsBatched<Cfg>(deviceCorrectorsKrnlPrototype_, target, table, runtime);
+  coupledCorrector_.applyBatched(table, runtime, timeStepWidth, target);
+  // the flux the fault supplies on its faces
+  kernels::applyFaultFluxesBatched<Cfg>(deviceDrKrnlPrototype_, target, table, runtime);
 
   // the weight-adjusted cells have all of their fluxes in their buffers now (WeightAdjustable)
-  weightAdjustment_.applyBatched(table, runtime, [](auto& krnl, auto& entry) {
-    krnl.Q = entry.template get<real*>(inner_keys::Wp::Id::Dofs)->getDeviceDataPtr();
-  });
+  weightAdjustment_.applyBatched(
+      table, runtime, kernels::operand<tensor::Q>(inner_keys::Wp::Id::Dofs));
 #else
   logError() << "No GPU implementation provided";
 #endif
@@ -196,7 +134,7 @@ template <typename Cfg>
 std::pair<PerformanceEstimate, PerformanceEstimate> Neighbor<Cfg>::metrics(
     const CellLocalInformation& cellInformation,
     const std::array<CellDRMapping<Cfg>, Cell::NumFaces>& cellDrMapping) const {
-  PerformanceEstimate neigh = kernels::faceCorrectorMetrics<Cfg>(cellInformation);
+  PerformanceEstimate neigh = kernels::faceCorrectorMetrics<Cfg>(cellInformation, true);
   PerformanceEstimate neighDR;
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {

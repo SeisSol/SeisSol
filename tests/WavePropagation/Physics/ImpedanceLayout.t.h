@@ -76,7 +76,7 @@ TEST_CASE_TEMPLATE_DEFINE(
   checkInterfaceQuantities<Cfg>();
 }
 
-TEST_CASE_TEMPLATE_APPLY(InterfaceQuantities, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(InterfaceQuantities, LinearDynamicRuptureConfigs);
 
 } // namespace seissol::unit_test
 

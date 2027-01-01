@@ -10,6 +10,7 @@
 
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Common.h"
+#include "WavePropagation/Solver/GodunovFaceFlux.h"
 #include "WavePropagation/Solver/LinearCK/Data.h"
 #include "WavePropagation/Solver/LinearCK/Solver.h"
 
@@ -27,7 +28,8 @@ namespace seissol::model {
  */
 template <typename Cfg, typename MaterialT>
 struct SolverSetup<kernels::solver::linearck::Solver<Cfg>, MaterialT>
-    : public SolverSetupDefaults<kernels::solver::linearck::Solver<Cfg>, MaterialT> {
+    : public SolverSetupDefaults<kernels::solver::linearck::Solver<Cfg>, MaterialT>,
+      public GodunovFaceFluxSetup<Cfg> {
   /// The material's coefficients, then the weight of the coupling block of every mechanism: its
   /// relaxation frequency.
   static constexpr std::size_t NumCoefficients =

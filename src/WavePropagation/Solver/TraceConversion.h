@@ -25,6 +25,16 @@
 
 namespace seissol::kernels {
 
+/// Sets the length of the interval that the traces integrate over, `interval`, in the kernel
+/// `krnl`, where it takes one: for the background stress of a damaged solid on either side of a
+/// face (see codegen/kernels/configboundary.py).
+template <typename Kernel>
+void setInterval(Kernel& krnl, double interval) {
+  if constexpr (requires { krnl.interval; }) {
+    krnl.interval = static_cast<std::remove_cvref_t<decltype(krnl.interval)>>(interval);
+  }
+}
+
 /// Writes `trace`, a trace of the configuration `Cfg` on a face, in the canonical form of its
 /// family, of tensor::canonicalTrace<Cfg>::size() reals, to `canonical`.
 template <typename Cfg>
@@ -104,12 +114,14 @@ void fromCanonicalTraces(const GlobalData<Cfg>& pool,
 
 /// Converts `trace`, the trace a neighbor of the configuration `NeighborCfg` wrote on a face, into
 /// `converted`, a trace of the configuration `Cfg` of the cell; if the neighbor is of another
-/// family, with the coupling matrix `coupling` of the face, or for a companion into one in the
-/// quantities of the neighbor (CoupledCorrectors), which needs none.
+/// family, with the coupling matrix `coupling` of the face, for traces over an interval of the
+/// length `interval`, or where the faces of the cell take a corrector of their own, into one in the
+/// quantities of the neighbor (CoupledCorrectors), which needs neither.
 template <typename Cfg, typename NeighborCfg>
 void convertNeighborTrace(const Real<NeighborCfg>* trace,
                           Real<Cfg>* converted,
-                          const Real<Cfg>* coupling) {
+                          const Real<Cfg>* coupling,
+                          double interval) {
   using CellKernels = generated::ConfigBoundaryKernels<Cfg>;
   using NeighborKernels = generated::ConfigBoundaryKernels<NeighborCfg>;
 
@@ -144,6 +156,7 @@ void convertNeighborTrace(const Real<NeighborCfg>* trace,
       assert(coupling != nullptr);
       fromCoupledCanonical.coupling(Family) = coupling;
       fromCoupledCanonical.faceTraceNeighbor = converted;
+      setInterval(fromCoupledCanonical, interval);
     }
     fromCoupledCanonical.execute(Family);
   }

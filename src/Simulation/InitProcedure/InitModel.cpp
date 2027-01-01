@@ -45,6 +45,7 @@
 #include "WavePropagation/Setup/FaceSamples.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Setup/MaterialPoints.h"
+#include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
@@ -309,7 +310,9 @@ void sampleAtPointsOfNeighbors(seissol::SeisSol& seissolInstance,
     std::map<std::size_t, Request> requests;
     forEachConfig([&](auto neighborCfg) {
       using NeighborCfg = decltype(neighborCfg);
-      if constexpr (NodalMaterial<NeighborCfg> &&
+      // all faces of a cell whose material varies inside it, and those towards a medium of another
+      // kind where they take a corrector of their own
+      if constexpr ((NodalMaterial<NeighborCfg> || kernels::CoupledCorrectors<NeighborCfg>) &&
                     FluxFaceNodes<NeighborCfg> != FluxFaceNodes<Cfg>) {
         std::set<std::size_t> queried;
         for (const auto& layer : seissolInstance.engine().ltsStorage().leaves(Ghost)) {

@@ -18,6 +18,7 @@
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
+#include "GeneratedCode/quantities.h"
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Output/ReferenceSum.h"
@@ -64,20 +65,11 @@ class DampedCell {
     krnl.execute();
   }
 
-  /// Calls `check(before, after)` with the coefficients of every unknown in double precision.
+  /// Calls `check(before, after)` with the coefficients of every unknown of the waves in double
+  /// precision.
   template <typename CheckT>
   void forEachUnknown(const CheckT& check) {
-    auto before = init::Q<Cfg>::view::create(before_);
-    auto after = init::Q<Cfg>::view::create(after_);
-    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
-      CAPTURE(sim);
-      const auto beforeSim = multisim::simtensor<Cfg>(before, sim);
-      const auto afterSim = multisim::simtensor<Cfg>(after, sim);
-      for (std::size_t p = 0; p < beforeSim.shape(1); ++p) {
-        CAPTURE(p);
-        check(coefficients(beforeSim, p), coefficients(afterSim, p));
-      }
-    }
+    forEachColumn(true, check);
     if constexpr (kernels::size<tensor::Qane<Cfg>>() > 0) {
       auto beforeAne = init::Qane<Cfg>::view::create(beforeAne_);
       auto afterAne = init::Qane<Cfg>::view::create(afterAne_);
@@ -96,7 +88,31 @@ class DampedCell {
     }
   }
 
+  /// The same for what a cell keeps to itself, as its damage.
+  template <typename CheckT>
+  void forEachKept(const CheckT& check) {
+    forEachColumn(false, check);
+  }
+
   private:
+  /// What the cells couple through is the waves.
+  template <typename CheckT>
+  void forEachColumn(bool coupled, const CheckT& check) {
+    auto before = init::Q<Cfg>::view::create(before_);
+    auto after = init::Q<Cfg>::view::create(after_);
+    for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
+      CAPTURE(sim);
+      const auto beforeSim = multisim::simtensor<Cfg>(before, sim);
+      const auto afterSim = multisim::simtensor<Cfg>(after, sim);
+      for (std::size_t p = 0; p < beforeSim.shape(1); ++p) {
+        CAPTURE(p);
+        if ((p < generated::Quantities<Cfg>::CoupledQuantities) == coupled) {
+          check(coefficients(beforeSim, p), coefficients(afterSim, p));
+        }
+      }
+    }
+  }
+
   template <typename ViewT, typename... IndicesT>
   static std::vector<double> coefficients(const ViewT& view, IndicesT... indices) {
     std::vector<double> values(view.shape(0));
@@ -142,6 +158,14 @@ TEST_CASE_TEMPLATE("The waves of a cell of the sponge decay at its rate" *
       CHECK(std::abs(after[k] - std::exp(-Rate * Timestep) * before[k]) < tolerance);
     }
   });
+}
+
+TEST_CASE_TEMPLATE("The sponge leaves what a cell keeps to itself as it is" *
+                       doctest::test_suite("kernel"),
+                   Cfg,
+                   SEISSOL_CONFIG_TYPES) {
+  sponge::DampedCell<Cfg> cell({0, 20, 100, 1e30}, 0.01);
+  cell.forEachKept([](const auto& before, const auto& after) { CHECK(before == after); });
 }
 
 TEST_CASE_TEMPLATE("Between the vertices of a cell, the sponge interpolates what it leaves" *

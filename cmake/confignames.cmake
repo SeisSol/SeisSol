@@ -16,15 +16,16 @@
 # has its folder in src/WavePropagation/Physics, named so, with its Datastructures.h, Energy.h and
 # Setup.h, which the build gathers (src/configprint.cmake), and its kind of material (MaterialType)
 # is named so as well, capitalized.
-set(SEISSOL_MATERIALS elastic anisotropic viscoelastic poroelastic acoustic viscoacoustic)
+set(SEISSOL_MATERIALS elastic anisotropic viscoelastic poroelastic acoustic viscoacoustic damage)
 
 # The solvers that advance the cells of a configuration in time (SOLVER), by their names in the
 # build. A solver has its folder in src/WavePropagation/Solver, named after its kind of solver
 # (SolverType, SEISSOL_SOLVER_TYPE_<solver>), with its Solver.h (seissol::kernels::solver::<solver>
 # ::Solver), its Setup.h and maybe a Storage.h, which the build gathers (src/configprint.cmake).
-set(SEISSOL_SOLVERS linearck linearckanelastic stp)
+set(SEISSOL_SOLVERS linearck linearckanelastic stp nonlinearck)
 set(SEISSOL_SOLVER_TYPE_linearck LinearCK)
 set(SEISSOL_SOLVER_TYPE_linearckanelastic LinearCKAnelastic)
+set(SEISSOL_SOLVER_TYPE_nonlinearck NonLinearCK)
 set(SEISSOL_SOLVER_TYPE_stp STP)
 
 # The solvers each material can be built with, the one it takes by default first.
@@ -34,6 +35,7 @@ set(SOLVERS_anisotropic   linearck)
 set(SOLVERS_poroelastic   stp)
 set(SOLVERS_viscoelastic  linearckanelastic linearck)
 set(SOLVERS_viscoacoustic linearckanelastic linearck)
+set(SOLVERS_damage        nonlinearck)
 
 # The materials without dynamic rupture, by SupportsDR in their Datastructures.h.
 set(SEISSOL_MATERIALS_WITHOUT_DR acoustic viscoacoustic)
@@ -41,13 +43,13 @@ set(SEISSOL_MATERIALS_WITHOUT_DR acoustic viscoacoustic)
 # The named sets: SEISSOL_CONFIG_SETS lists their names, SEISSOL_CONFIG_SET_<name> the
 # configurations of each.
 #
-# ci-cpu: what the CPU CI builds, on Linux and on macOS, in both precisions: the six materials in
-# order 6, viscoelastic and viscoacoustic with 3 mechanisms, elastic in orders 4 and 5, whose
-# kernels, quadratures and padding differ from those of order 6 and which the verification cases run
-# as well, and elastic with 8 fused simulations in order 3, the order of the fused cases of
-# precomputed-seissol. Building it into one executable takes a host architecture whose vectors the 8
-# fused simulations fill in both precisions, e.g. hsw or neon. The two orders add about a tenth to
-# the time of a build of elastic in order 6 alone.
+# ci-cpu: what the CPU CI builds, on Linux and on macOS, in both precisions: the six materials and
+# the damaged one in order 6, viscoelastic and viscoacoustic with 3 mechanisms, elastic in orders 4
+# and 5, whose kernels, quadratures and padding differ from those of order 6 and which the
+# verification cases run as well, and elastic with 8 fused simulations in order 3, the order of the
+# fused cases of precomputed-seissol. Building it into one executable takes a host architecture
+# whose vectors the 8 fused simulations fill in both precisions, e.g. hsw or neon. The two orders
+# add about a tenth to the time of a build of elastic in order 6 alone.
 #
 # ci-nvhpc: what the CPU CI builds with NVHPC: the configurations of ci-cpu without the orders 4 and
 # 5, each in one precision only, and elastic in order 6 in both. NVHPC takes two to three times the
@@ -68,23 +70,25 @@ set(SEISSOL_MATERIALS_WITHOUT_DR acoustic viscoacoustic)
 # well, which pose the Riemann problem in different materials, and the anisotropic solid meets a
 # fluid; the poroelastic solid of order 5 lifts the order 6 of the solids and pads the order 4 of
 # the fluids, which lift its order 5 and the solids pad it. The elastic solid comes in a second
-# order, 4, as in a run that takes a lower order in a part of the mesh. Its unit tests, its
-# verification cases with ConfigMap (interaction-* in tests/verification/Cases.cmake) and its
-# sanitizer job check these conversions, which no other set takes, since all of their configurations
-# of one simulation share their order.
+# order, 4, as in a run that takes a lower order in a part of the mesh. The damaged solid, whose
+# equations are nonlinear, meets all of them in order 4. Its unit tests, its verification cases with
+# ConfigMap (interaction-* in tests/verification/Cases.cmake) and its sanitizer job check these
+# conversions, which no other set takes, since all of their configurations of one simulation share
+# their order.
 #
 # ci-companions: what the CPU CI builds with the companions of its configurations (MATERIAL_NODAL
-# and CURVILINEAR): the six materials, each once, in the orders 3 and 4 and in both precisions,
-# and a solid and a fluid with four fused simulations, which makes 24 configurations with the
-# companions. A material that varies in a cell and curved cells run the same code in every order;
-# the low ones keep the build about as short as that of ci-cpu. Two materials of order 4 are among
-# the solids and the fluids, and the two with the fused simulations have it as well, as the exact
-# waves through the face between two media ask for (matched-* in tests/verification/Cases.cmake).
+# and CURVILINEAR): the six materials and the damaged one, each once, in the orders 3 and 4 and in
+# both precisions, and a solid and a fluid with four fused simulations, which makes 27
+# configurations with the companions. A material that varies in a cell and curved cells run the
+# same code in every order; the low ones keep the build about as short as that of ci-cpu. Two
+# materials of order 4 are among the solids and the fluids, and the two with the fused simulations
+# have it as well, as the exact waves through the face between two media ask for (matched-* in
+# tests/verification/Cases.cmake).
 #
 # ci-options: what the CPU CI builds with the options of a build that are seldom taken (the preset of
-# this name in scripts/compile/compile-variants.yaml): the six materials, each once, in the orders 3
-# and 4 and in both precisions, with their companions. The options change the kernels of every order
-# in the same way.
+# this name in scripts/compile/compile-variants.yaml): the six materials and the damaged one, each
+# once, in the orders 3 and 4 and in both precisions, with their companions. The options change the
+# kernels of every order in the same way.
 #
 # o2 to o8: one set per order, the six materials in that order and both precisions, viscoelastic and
 # viscoacoustic with 3 mechanisms.
@@ -105,6 +109,7 @@ foreach(_precision f64 f32)
     poroelastic-o6-${_precision}
     viscoelastic-m3-o6-${_precision}
     viscoacoustic-m3-o6-${_precision}
+    damage-o6-${_precision}
     elastic-o3-${_precision}-s8)
 endforeach()
 
@@ -144,7 +149,8 @@ set(SEISSOL_CONFIG_SET_ci-interaction
   viscoelastic-m3-o5-f32
   acoustic-o4-f64
   viscoacoustic-m3-o4-f32
-  poroelastic-o5-f64)
+  poroelastic-o5-f64
+  damage-o4-f64)
 
 set(SEISSOL_CONFIG_SET_ci-companions
   elastic-o4-f64
@@ -153,6 +159,7 @@ set(SEISSOL_CONFIG_SET_ci-companions
   poroelastic-o3-f64
   viscoelastic-m3-o4-f32
   viscoacoustic-m3-o4-f32
+  damage-o4-f64
   elastic-o4-f64-s4
   acoustic-o4-f64-s4)
 
@@ -162,7 +169,8 @@ set(SEISSOL_CONFIG_SET_ci-options
   anisotropic-o3-f32
   poroelastic-o3-f64
   viscoelastic-m3-o3-f64
-  viscoacoustic-m3-o3-f32)
+  viscoacoustic-m3-o3-f32
+  damage-o3-f64)
 
 foreach(_order 2 3 4 5 6 7 8)
   list(APPEND SEISSOL_CONFIG_SETS o${_order})

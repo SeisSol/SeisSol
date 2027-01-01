@@ -19,6 +19,7 @@
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "SolverRecording.h"
+#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/LocalBoundary.h"
 #include "WavePropagation/Solver/SolverBatches.h"
 #include "WavePropagation/Solver/SolverSelector.h"
@@ -37,9 +38,11 @@ void LocalIntegrationRecorder<Cfg>::record(LTS::Layer& layer) {
   setUpContext(layer);
 
   recordTimeAndVolumeIntegrals();
-  // the boundary conditions that the local integral computes
-  kernels::LocalBoundary<Cfg>::recordBatches(
-      layer, dQPtrs_, idofsPtrs_, fluxTargets_, g_, hostFaces_, deviceFaces_);
+  // the boundary conditions that the local integral computes, where the solver has them
+  if constexpr (kernels::HasLocalBoundary<Cfg>) {
+    kernels::LocalBoundary<Cfg>::recordBatches(
+        layer, dQPtrs_, idofsPtrs_, fluxTargets_, g_, hostFaces_, deviceFaces_);
+  }
   recordFaceTraces();
   recordDisplacements();
 }
@@ -126,7 +129,8 @@ void LocalIntegrationRecorder<Cfg>::recordFaceTraces() {
 
   const auto size = currentLayer_->size();
   // the four faces of every cell, face after face: the kernel that writes the traces of the four
-  // at once reads them so (kernels::writeFaceTracesBatched)
+  // at once reads them so (kernels::writeFaceTracesBatched); where the kernels of the faces take
+  // one face (kernels::FusesFaces), a batch per face reads the traces of that face
   std::vector<real*> tracePtrs(Cell::NumFaces * size);
   // by the face, the cells that write the traces of their time derivatives there
   using PerFace = std::array<std::vector<real*>, Cell::NumFaces>;
@@ -164,10 +168,22 @@ void LocalIntegrationRecorder<Cfg>::recordFaceTraces() {
   }
 
   if (size > 0) {
-    const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::None);
-    checkKey(key);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, idofsPtrs_);
-    (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
+    if constexpr (kernels::FusesFaces<Cfg>) {
+      const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::None);
+      checkKey(key);
+      (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, idofsPtrs_);
+      (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, tracePtrs);
+    } else {
+      // every cell of the layer, once per face (kernels::internal::runFaceBatches)
+      for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+        const ConditionalKey key(*KernelNames::FaceTrace, *ComputationKind::None, face);
+        checkKey(key);
+        const auto first = tracePtrs.begin() + static_cast<std::ptrdiff_t>(face * size);
+        std::vector<real*> faceTracePtrs(first, first + static_cast<std::ptrdiff_t>(size));
+        (*currentTable_)[key].set(inner_keys::Wp::Id::Idofs, idofsPtrs_);
+        (*currentTable_)[key].set(inner_keys::Wp::Id::FaceTrace, faceTracePtrs);
+      }
+    }
   }
 
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {

@@ -38,6 +38,7 @@
 #include "WavePropagation/Output/Receiver.h"
 #include "WavePropagation/Output/SurfaceStorage.h"
 #include "WavePropagation/Solver/BoundaryStorage.h"
+#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/LinearCK/GravitationalFreeSurfaceBC.h"
 #include "WavePropagation/Solver/Solver.h"
@@ -335,10 +336,7 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
               if (resetBuffers) {
                 std::memcpy(buffer, trace, TraceSize * sizeof(real));
               } else {
-#pragma omp simd
-                for (std::size_t dof = 0; dof < TraceSize; ++dof) {
-                  buffer[dof] += trace[dof];
-                }
+                kernels::accumulateFaceTrace<Cfg>(buffer, trace);
               }
             }
           }
@@ -436,6 +434,14 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
                                                    kernels::SolverOf<Cfg>::FaceTraceSize,
                                                    count,
                                                    streamRuntime_.stream());
+          } else if constexpr (requires {
+                                 kernels::SolverOf<Cfg>::accumulateFaceTracesBatched(
+                                     buffers, traces, count, streamRuntime_.stream());
+                               }) {
+            // the solver folds a trace into the buffer otherwise than by a sum (see
+            // kernels::accumulateFaceTrace)
+            kernels::SolverOf<Cfg>::accumulateFaceTracesBatched(
+                buffers, traces, count, streamRuntime_.stream());
           } else {
             device_.algorithms().accumulateBatchedData(traces,
                                                        buffers,
@@ -488,18 +494,22 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
     configBoundary_.computeBatchedNeighborTraces(table, streamRuntime_);
   }
 
+  // a graph keeps the time step it was recorded with, where a face takes the background stress of a
+  // damaged solid off its traces over it
+  const bool recurring = isRecurringTimestep(timeStepWidth);
+  constexpr bool DependsOnTimeStep = kernels::CorrectorTakesInterval<Cfg>;
   const ComputeGraphType graphType = ComputeGraphType::NeighborIntegral;
-  const auto computeGraphKey = initializer::GraphKey(graphType);
+  const auto computeGraphKey =
+      initializer::GraphKey(graphType, DependsOnTimeStep ? timeStepWidth : 0.0);
 
   streamRuntime_.runGraph(
       computeGraphKey,
       *clusterData_,
       [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
-        neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
+        neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime, timeStepWidth);
       },
-      true);
+      recurring || !DependsOnTimeStep);
 
-  const bool recurring = isRecurringTimestep(timeStepWidth);
   for (auto& stage : cellStages_) {
     stage->correctDevice(params, recurring, streamRuntime_);
   }
@@ -694,9 +704,9 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
                                               traceBuffers,
                                               neighborTraces,
                                               coupledTraces);
-        neighborKernel_.computeNeighborsIntegral(data, neighborTraces, &coupledTraces);
+        neighborKernel_.computeNeighborsIntegral(data, neighborTraces, &coupledTraces, timestep);
       } else {
-        neighborKernel_.computeNeighborsIntegral(data, neighborTraces, nullptr);
+        neighborKernel_.computeNeighborsIntegral(data, neighborTraces, nullptr, timestep);
       }
 
       // the stages work on the cell while its data are still in the cache

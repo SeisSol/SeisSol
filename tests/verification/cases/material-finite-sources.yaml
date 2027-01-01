@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The solid that sources.py computes the moments of the finite sources with, for
+# the elastic material and the damaged one, which carries no damage here.
+!ConstantMap
+map:
+  rho:     2700.0
+  mu:      3.24e10
+  lambda:  3.24e10
+  mu0:     3.24e10
+  lambda0: 3.24e10
+  gammaR:  3.7e10
+  xi0:     0.75
+  Cd:      0.0
+  eps_xx0: 0.0
+  eps_yy0: 0.0
+  eps_zz0: 0.0
+  eps_xy0: 0.0
+  eps_yz0: 0.0
+  eps_xz0: 0.0

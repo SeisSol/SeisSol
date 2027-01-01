@@ -869,9 +869,12 @@ def generate_layout(
     flux_blocks=(),
     flux_diagonal=None,
     flux_decomposes: bool = True,
+    interface_flux: bool = False,
     interface_pairs: int = 0,
     fault_flux_indices=(),
+    pointwise_fault_flux: int = 0,
     weight_adjustable: bool = False,
+    nodal_parameters: bool = False,
 ) -> None:
     """Write how the configuration `key` stores the operator of a cell and the
     flux of a face into a C++ header: the specialization of
@@ -965,13 +968,23 @@ def generate_layout(
         lines.append(
             "inline constexpr std::array<std::size_t, 0> FaultFluxCoefficientIndices{};\n\n"
         )
+    lines += [
+        "// how many scalars the lift of a fault face reads at each of its points:\n",
+        "// those above, or the solver's own where its lift is not the star of the\n",
+        "// fault normal (a damaged cell that may be curved: the scale of a point\n",
+        "// for the velocity, and over the density for the traction). None, where\n",
+        "// a fault face carries one matrix per side.\n",
+        "inline constexpr std::size_t PointwiseFaultFluxNumCoefficients = "
+        f"{max(pointwise_fault_flux, len(fault_flux_indices))};\n",
+    ]
 
     lines += [
-        "// whether a face carries its flux in its interface variables at its\n",
+        "// whether every face carries its flux in its interface variables at its\n",
         "// points instead (see kernels/interfaceflux.py), and how many variables\n",
-        "// like a traction, and as many like a velocity, a cell has there\n",
+        "// like a traction, and as many like a velocity, a cell has there; none,\n",
+        "// where not even a face towards a medium of another kind takes them\n",
         "inline constexpr bool InterfaceFlux = "
-        f"{'true' if interface_pairs > 0 and not flux_names else 'false'};\n",
+        f"{'true' if interface_flux else 'false'};\n",
         f"inline constexpr std::size_t InterfacePairs = {interface_pairs};\n",
         "\n",
     ]
@@ -1002,6 +1015,11 @@ def generate_layout(
         "// (weight-adjusted DG, the kernel weightAdjust)\n",
         "inline constexpr bool WeightAdjustable = "
         f"{'true' if weight_adjustable else 'false'};\n",
+        "// whether the solver reads the material of a cell at the points it is\n",
+        "// sampled at, one set of its parameters per point, rather than the\n",
+        "// coefficients of a factored operator there (a damaged material)\n",
+        "inline constexpr bool NodalParameters = "
+        f"{'true' if nodal_parameters else 'false'};\n",
         "\n",
     ]
 

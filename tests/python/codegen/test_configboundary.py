@@ -21,17 +21,37 @@ from kernels.configboundary import (
 from yateto.type import Datatype
 
 
-def config(equations, order, simulations=1, precision="d"):
+def config(equations, order, simulations=1, precision="d", **companion):
     return SimpleNamespace(
         equations=equations,
         order=order,
         multipleSimulations=simulations,
         precision=precision,
+        **companion,
     )
+
+
+def with_companions(equations, order):
+    return [
+        config(equations, order),
+        config(equations, order, material_nodal=True),
+        config(equations, order, material_nodal=True, curvilinear=True),
+    ]
 
 
 def test_a_configuration_alone_converts_nothing():
     assert plans([config("elastic", 6)]) == [Plan(None, True, False, {})]
+
+
+def test_the_companions_of_a_configuration_are_read_as_they_are():
+    # (kernels::traceCompatible)
+    assert plans(with_companions("elastic", 6)) == [Plan(None, True, False, {})] * 3
+
+
+def test_the_companions_of_a_damaged_solid_convert():
+    # the traces of the derivatives in time have more modes in a companion
+    assert plans([config("damage", 6)]) == [Plan(None, True, False, {})]
+    assert plans(with_companions("damage", 6)) == [Plan(6, True, True, {})] * 3
 
 
 def test_anisotropic_is_of_the_family_of_the_isotropic_solids():

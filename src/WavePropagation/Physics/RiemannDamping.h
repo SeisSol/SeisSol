@@ -64,6 +64,9 @@ constexpr FaceComponent faceComponentOf(const std::array<QuantityGroup, N>& grou
         normal = component == 0;
         tangential = component == 3 || component == 5;
         break;
+      case QuantityKind::Invariant:
+        // carries no traction
+        break;
       }
       if (normal) {
         return traction ? FaceComponent::TractionNormal : FaceComponent::VelocityNormal;

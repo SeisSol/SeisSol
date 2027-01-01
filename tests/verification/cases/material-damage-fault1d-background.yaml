@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# material-damage-fault1d.yaml with the background stress of fault1d-lsw.yaml,
+# sigma_xx = -120 MPa and sigma_xy = 70 MPa, as an initial strain: the strain
+# whose stress lambda0 tr(eps) delta + 2 mu0 eps that is, at lambda0 = mu0
+# (eps_xx = -96 / 64.8, eps_yy = eps_zz = 24 / 64.8, eps_xy = 70 / 64.8 per
+# mille). Where the boundaries hold it (heldbackground), the fault takes it as its
+# initial stress, and fault1d-lsw-nobackground.yaml gives none (see
+# damage-fault1d-background-*).
+!ConstantMap
+map:
+  rho: 2700.0
+  lambda0: 32400000000.0
+  mu0: 32400000000.0
+  gammaR: 37000000000.0
+  xi0: 0.75
+  Cd: 0.0
+  eps_xx0: -0.0014814814814814814
+  eps_yy0: 0.00037037037037037035
+  eps_zz0: 0.00037037037037037035
+  eps_xy0: 0.0010802469135802469
+  eps_yz0: 0.0
+  eps_xz0: 0.0

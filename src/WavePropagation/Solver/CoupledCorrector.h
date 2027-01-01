@@ -8,9 +8,11 @@
 #ifndef SEISSOL_SRC_WAVEPROPAGATION_SOLVER_COUPLEDCORRECTOR_H_
 #define SEISSOL_SRC_WAVEPROPAGATION_SOLVER_COUPLEDCORRECTOR_H_
 
+#include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/CellLocalInformation.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -18,6 +20,7 @@
 #include "Core/Monitoring/Metric.h"
 #include "Core/Parallel/Runtime/Stream.h"
 #include "GeneratedCode/kernel.h"
+#include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -35,15 +38,19 @@
 namespace seissol::kernels {
 
 /**
- * The correctors of the faces of the cells of the companion `Cfg` towards a medium of another kind
- * (TakesCorrector).
+ * The correctors of the faces of the cells of the configuration `Cfg`, a companion or a damaged
+ * solid, towards a medium of another kind (TakesCorrector).
  *
  * The operands of the regular corrector of a companion only know neighbors that its own quantities
- * can state (applyFaceCorrectors), so such a face takes another one. It reads the trace of the cell
- * and the one of the neighbor, in the quantities of the neighbor (ConfigBoundary), at the points of
- * the face as the interface variables of either side, and the matrices the face keeps there
- * (CouplingLayout) make the state at the face of both. What the state lifts carries no material, so
- * that it goes into the flux buffer of the cell, which is weight-adjusted (weightAdjustedTowards).
+ * can state (applyFaceCorrectors), and the flux of a damaged solid is no matrix of its state, so
+ * such a face takes another one. It reads the trace of the cell and the one of the neighbor, in the
+ * quantities of the neighbor (ConfigBoundary), at the points of the face as the interface variables
+ * of either side, and the matrices the face keeps there (CouplingLayout) make the state at the face
+ * of both; next to a damaged solid, less its background stress over the interval of the traces.
+ *
+ * What the state lifts carries no material in a companion, so that it goes into the flux buffer of
+ * the cell, which is weight-adjusted (weightAdjustedTowards). A damaged solid transports its strain
+ * and has its density in the matrices: there it goes where the other faces of the cell lift into.
  *
  * A class of its own, so that a build without the kernels never instantiates what names their
  * operands.
@@ -67,11 +74,13 @@ class CoupledCorrector {
   void bindGlobals(const GlobalData<Cfg>& global) { prototype_.bindGlobals(global); }
 
   /// Lifts the flux of the faces of a cell whose neighbor has its trace in `coupledTraces` (null
-  /// for the other faces); `bindTarget` hands the kernel what the faces of the cell lift into.
-  template <typename BindT>
+  /// for the other faces), over the interval of the length `interval` of the cell, into `target`,
+  /// the operand the kernel adds to, e.g. operand<tensor::Q>(update).
+  template <typename TargetT>
   void apply(LTS::Ref<Cfg>& data,
              const std::array<const real*, Cell::NumFaces>& coupledTraces,
-             const BindT& bindTarget) const {
+             double interval,
+             const TargetT& target) const {
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       if (coupledTraces[face] == nullptr) {
         continue;
@@ -85,75 +94,60 @@ class CoupledCorrector {
             data.template get<LTS::FaceTraces>()[face],
             coupledTraces[face],
             data.template get<LTS::Coupling>()[face],
-            bindTarget);
+            interval,
+            target);
     }
   }
 
   /// The same for the face `face` alone, towards a neighbor of the family `family`: from the trace
   /// `faceTrace` of the cell, the one of the neighbor `coupledTrace` and what the face keeps
   /// (`coupling`, see CouplingLayout).
-  template <typename BindT>
+  template <typename TargetT>
   void apply(std::size_t face,
              std::size_t family,
              const real* faceTrace,
              const real* coupledTrace,
              const real* coupling,
-             const BindT& bindTarget) const {
-    using Layout = CouplingLayout<Cfg>;
+             double interval,
+             const TargetT& target) const {
     assert(coupling != nullptr);
     KernelT krnl = prototype_;
-    bindTarget(krnl);
-    krnl.faceTrace = faceTrace;
-    krnl.coupledTrace(family) = coupledTrace;
-    for (std::size_t d = 0; d < Cell::Dim; ++d) {
-      krnl.faceNormal(d) = coupling + Layout::NormalOffset + d * Layout::NormalStride;
-    }
-    krnl.couplingOwn = coupling + Layout::OwnOffset;
-    krnl.couplingNeighbor(family) = coupling + Layout::NeighborOffset;
+    bindOperands<Cfg>(krnl,
+                      target,
+                      operand<tensor::faceTrace>(faceTrace),
+                      // (the kernel towards a family reads the member of that one alone)
+                      operand<tensor::coupledTrace>([&](std::size_t) { return coupledTrace; }),
+                      operand<tensor::interval>(interval),
+                      laidOutAs<CouplingLayout<Cfg>>(coupling, family));
     krnl.execute(face, family);
   }
 
   /// The same as apply for the cells of a layer, by the batches the recorder noted
-  /// (recording::NeighIntegrationRecorder); `bindTarget` hands the kernel what the cells of a batch
-  /// lift into from its entry.
-  template <typename BindT>
+  /// (recording::NeighIntegrationRecorder), with a variable of these for `target`.
+  template <typename TargetT>
   void applyBatched(SEISSOL_GPU_PARAM recording::ConditionalTable& table,
                     SEISSOL_GPU_PARAM parallel::runtime::StreamRuntime& runtime,
-                    SEISSOL_GPU_PARAM const BindT& bindTarget) const {
+                    SEISSOL_GPU_PARAM double interval,
+                    SEISSOL_GPU_PARAM const TargetT& target) const {
 #ifdef ACL_DEVICE
     using namespace seissol::recording;
-    using Layout = CouplingLayout<Cfg>;
     for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
       for (std::size_t family = 0; family < model::FamilyCount; ++family) {
         const auto key = configboundary::correctorKey(face, family);
         if (!table.contains(key)) {
           continue;
         }
-        auto& entry = table[key];
-        const auto pointers = [&](auto id) {
-          return const_cast<const real**>(entry.template get<real*>(id)->getDeviceDataPtr());
-        };
-        const auto numElements =
-            entry.template get<real*>(inner_keys::Wp::Id::FluxTarget)->getSize();
         DeviceKernelT krnl = devicePrototype_;
-        krnl.numElements = numElements;
-        bindTarget(krnl, entry);
-        krnl.faceTrace = pointers(inner_keys::Wp::Id::FaceTrace);
-        krnl.coupledTrace(family) = pointers(inner_keys::Wp::Id::FaceTraceNeighbor);
-        const auto** coupling = pointers(inner_keys::Wp::Id::Coupling);
-        for (std::size_t d = 0; d < Cell::Dim; ++d) {
-          krnl.faceNormal(d) = coupling;
-          krnl.extraOffset_faceNormal(d) = Layout::NormalOffset + d * Layout::NormalStride;
-        }
-        krnl.couplingOwn = coupling;
-        krnl.extraOffset_couplingOwn = Layout::OwnOffset;
-        krnl.couplingNeighbor(family) = coupling;
-        krnl.extraOffset_couplingNeighbor(family) = Layout::NeighborOffset;
-        auto tmpMem = runtime.memoryHandle<real>(
-            (DeviceKernelT::TmpMaxMemRequiredInBytes * numElements) / sizeof(real));
-        krnl.linearAllocator.initialize(tmpMem.get());
-        krnl.streamPtr = runtime.stream();
-        krnl.execute(face, family);
+        bindOperandsBatched<Cfg>(
+            krnl,
+            table[key],
+            target,
+            operand<tensor::faceTrace>(inner_keys::Wp::Id::FaceTrace),
+            operand<tensor::coupledTrace>(
+                [](std::size_t) { return inner_keys::Wp::Id::FaceTraceNeighbor; }),
+            operand<tensor::interval>(interval),
+            laidOutAs<CouplingLayout<Cfg>>(inner_keys::Wp::Id::Coupling, family));
+        runBatched<Cfg>(krnl, runtime, face, family);
       }
     }
 #endif
@@ -177,14 +171,16 @@ class CoupledCorrector<false, Cfg> {
   using real = Real<Cfg>;
 
   void setGlobalData(const CompoundGlobalData<Cfg>& /*global*/) {}
-  template <typename BindT>
+  template <typename TargetT>
   void apply(LTS::Ref<Cfg>& /*data*/,
              const std::array<const real*, Cell::NumFaces>& /*coupledTraces*/,
-             const BindT& /*bindTarget*/) const {}
-  template <typename BindT>
+             double /*interval*/,
+             const TargetT& /*target*/) const {}
+  template <typename TargetT>
   void applyBatched(recording::ConditionalTable& /*table*/,
                     parallel::runtime::StreamRuntime& /*runtime*/,
-                    const BindT& /*bindTarget*/) const {}
+                    double /*interval*/,
+                    const TargetT& /*target*/) const {}
   [[nodiscard]] static PerformanceEstimate metrics(std::size_t /*face*/, std::size_t /*family*/) {
     return {};
   }
@@ -196,14 +192,19 @@ using CoupledCorrectorT = CoupledCorrector<HasCoupledCorrector<Cfg>, Cfg>;
 
 /// What the correctors of the faces of a cell with the information `cellInformation` cost. Both
 /// sides of a face cost the same. A face towards a medium of another kind takes a corrector of its
-/// own in a companion (CoupledCorrector), and elsewhere the regular one twice: for the trace of the
-/// cell and for the converted one of the neighbor (applyFaceCorrectors). So does a face whose flux
-/// has a part in the trace of the cell alone (CellLocalInformation::ownTraceFluxes).
+/// own in a companion and in a damaged solid (CoupledCorrector), and elsewhere the regular one
+/// twice: for the trace of the cell and for the converted one of the neighbor
+/// (applyFaceCorrectors). So does a face whose flux has a part in the trace of the cell alone
+/// (CellLocalInformation::ownTraceFluxes). A fault face takes the regular one where
+/// `correctsFaultFaces` says so (kernels:: CorrectsFaultFaces of the solver).
 template <typename Cfg>
-PerformanceEstimate faceCorrectorMetrics(const CellLocalInformation& cellInformation) {
+PerformanceEstimate faceCorrectorMetrics(const CellLocalInformation& cellInformation,
+                                         bool correctsFaultFaces) {
   PerformanceEstimate estimate;
   for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
-    if (!appliesFaceCorrector<Cfg>(cellInformation.faceTypes[face])) {
+    const auto faceType = cellInformation.faceTypes[face];
+    if (!appliesFaceCorrector<Cfg>(faceType) ||
+        (faceType == FaceType::DynamicRupture && !correctsFaultFaces)) {
       continue;
     }
     std::size_t family = 0;

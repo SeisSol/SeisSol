@@ -47,12 +47,16 @@ class GenericTableEntry {
   }
 
   /// Where a kernel finds what the entries point to: through them, or as an array, if they follow
-  /// each other at one distance (see SEISSOL_BIND_BATCH).
+  /// each other at one distance (see kernels::bindOperandsBatched).
   [[nodiscard]] auto getBatchData()
     requires HoldsPointers
   {
-    return BatchData<std::remove_pointer_t<Type>>{
-        getDeviceDataPtr(), distance_ > 0 ? hostVector_.front() : nullptr, distance_};
+    auto* first = hostVector_.empty() ? nullptr : hostVector_.front();
+    return BatchData<std::remove_pointer_t<Type>>{.table = getDeviceDataPtr(),
+                                                  .array = distance_ > 0 ? first : nullptr,
+                                                  .distance = distance_,
+                                                  .first = first,
+                                                  .size = hostVector_.size()};
   }
 
   // a reference also for non-const entries: e.g. a host function enqueued on a stream still reads

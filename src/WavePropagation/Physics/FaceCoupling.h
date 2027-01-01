@@ -54,8 +54,20 @@
  *
  * The flux of a cell reads the state at the face through the interface variables alone, so the
  * other quantities in the Godunov state of a cell are those of the cell.
+ *
+ * A damaged solid meets the others as a solid of its undamaged moduli, with the stress it evaluates
+ * and its velocity (see CoupledQuantitiesOf); the state at such a face is exact for it as long as
+ * it is undamaged there.
  */
 namespace seissol::model {
+
+/// Whether the stress that the material `MaterialT` hands its neighbors may carry a background on
+/// top of the perturbation that the other materials carry: the one of a damaged solid
+/// (DamageMaterial::transportedBackground, zero where the boundaries hold it), which a face towards
+/// another material takes off and puts back (see codegen/kernels/configboundary.py).
+template <typename MaterialT>
+concept CarriesBackgroundStress =
+    requires(const MaterialT& material) { material.transportedBackground(); };
 
 /// The interface variables of a face, the traction T and the velocity U one after the other.
 using InterfaceMap = Eigen::Matrix<double, 8, 8>;
@@ -82,6 +94,11 @@ InterfaceImpedance faceImpedance(const MaterialT& material) {
     const auto& acoustic = static_cast<const AcousticMaterial&>(material);
     const Eigen::Vector4d direction(1, 0, 0, 1);
     impedance = std::sqrt(acoustic.rho * acoustic.lambda) * direction * direction.transpose();
+  } else if constexpr (std::is_same_v<RiemannQuantitiesOf<MaterialT>, DamageMaterial>) {
+    // the undamaged medium, with which the faces towards the other materials are set up once
+    impedance(0, 0) = std::sqrt(material.rho * (material.lambda0 + 2 * material.mu0));
+    impedance(1, 1) = std::sqrt(material.rho * material.mu0);
+    impedance(2, 2) = impedance(1, 1);
   } else {
     static_assert(std::is_same_v<RiemannQuantitiesOf<MaterialT>, PoroElasticMaterial>,
                   "the material is neither a solid, nor a fluid, nor a poroelastic solid");
@@ -109,18 +126,21 @@ MaterialT asMediumOf(const MaterialT& own, const NeighborT& neighbor) {
 }
 
 /// The hydraulic conductance of one side of a face of a cell of the material `material`: zero for
-/// a solid without pores, unbounded for a fluid; for a poroelastic solid, its interface conductance
-/// if the face bounds its region of the mesh (`regionBoundary`), and unbounded within its region.
+/// a solid without pores (a damaged one included), unbounded for a fluid; for a poroelastic solid,
+/// its interface conductance if the face bounds its region of the mesh (`regionBoundary`), and
+/// unbounded within its region.
 template <typename MaterialT>
 double sideConductance(const MaterialT& material, bool regionBoundary) {
   constexpr auto Unbounded = std::numeric_limits<double>::infinity();
-  if constexpr (std::is_same_v<RiemannQuantitiesOf<MaterialT>, ElasticMaterial>) {
+  if constexpr (std::is_same_v<CoupledQuantitiesOf<MaterialT>, ElasticMaterial>) {
     return 0;
   } else if constexpr (std::is_same_v<RiemannQuantitiesOf<MaterialT>, AcousticMaterial>) {
     return Unbounded;
-  } else {
-    static_assert(std::is_same_v<RiemannQuantitiesOf<MaterialT>, PoroElasticMaterial>);
+  } else if constexpr (std::is_same_v<RiemannQuantitiesOf<MaterialT>, PoroElasticMaterial>) {
     return regionBoundary ? material.interfaceConductance : Unbounded;
+  } else {
+    // a material in none of the families (familyIndex: NoFamily) meets no other at a face
+    return Unbounded;
   }
 }
 
@@ -144,7 +164,7 @@ inline double seriesConductance(double first, double second) {
 /// fluid the mean normal stress, its pressure (see the top of this file).
 template <typename MaterialT>
 Eigen::MatrixXd interfaceIn() {
-  constexpr auto Groups = RiemannQuantitiesOf<MaterialT>::PrimaryGroups;
+  constexpr auto Groups = CoupledQuantitiesOf<MaterialT>::PrimaryGroups;
   constexpr auto Traction = roleOffset(Groups, FaceRole::Traction);
   constexpr auto Velocity = roleOffset(Groups, FaceRole::Velocity);
   Eigen::MatrixXd in = Eigen::MatrixXd::Zero(8, totalExtent(Groups));
@@ -173,7 +193,7 @@ Eigen::MatrixXd interfaceIn() {
 /// the frame plus the filtration (see the top of this file).
 template <typename MaterialT>
 Eigen::MatrixXd interfaceOut() {
-  constexpr auto Groups = RiemannQuantitiesOf<MaterialT>::PrimaryGroups;
+  constexpr auto Groups = CoupledQuantitiesOf<MaterialT>::PrimaryGroups;
   if constexpr (roleKind(Groups, FaceRole::Traction) == QuantityKind::Scalar) {
     constexpr auto Traction = roleOffset(Groups, FaceRole::Traction);
     constexpr auto Velocity = roleOffset(Groups, FaceRole::Velocity);
@@ -294,9 +314,9 @@ Eigen::MatrixXd coupledNeighborMap(const CoupledGodunov& godunov,
                                    const CoordinateT& tangent1,
                                    const CoordinateT& tangent2) {
   const auto toGlobal = quantityRotation<false>(
-      RiemannQuantitiesOf<MaterialT>::PrimaryGroups, normal, tangent1, tangent2);
+      CoupledQuantitiesOf<MaterialT>::PrimaryGroups, normal, tangent1, tangent2);
   const auto toFace = quantityRotation<true>(
-      RiemannQuantitiesOf<NeighborT>::PrimaryGroups, normal, tangent1, tangent2);
+      CoupledQuantitiesOf<NeighborT>::PrimaryGroups, normal, tangent1, tangent2);
   return (toGlobal * godunov.neighbor * toFace).transpose();
 }
 

@@ -179,6 +179,9 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
 
   const auto timeBasis = seissol::kernels::timeBasis<Cfg>();
   alignas(Alignment) real timeEvaluated[tensor::Q<Cfg>::size()]{};
+  // what the predictor and the time kernel reconstruct: the state, or what a cell transports where
+  // that is more (kernels::TransportsMoreThanState)
+  alignas(Alignment) real timeTransported[SolverOf<Cfg>::IntegralsSize]{};
   alignas(Alignment) double timeEvaluatedAtPoint[tensor::QAtPoint<Cfg>::size()]{};
   alignas(
       Alignment) double timeEvaluatedDerivativesAtPoint[tensor::QDerivativeAtPoint<Cfg>::size()]{};
@@ -242,6 +245,15 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
         gatheredView.relocate<LTS::DofsAne>(const_cast<real*>(dofsAne));
       }
+      if constexpr (kernels::size<tensor::internalDeviation<Cfg>>() > 0) {
+        if (deviceCollectorPoints_ != nullptr) {
+          const real* deviation =
+              gathered == nullptr ? deviceCollectorPoints_->get(gatherIndex)
+                                  : deviceCollectorPoints_->get(gatherIndex, bytes + pointsOffset_);
+          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+          gatheredView.relocate<LTS::InternalDeviation>(const_cast<real*>(deviation));
+        }
+      }
       tmpReceiverData = LTS::Ref<Cfg>(gatheredView, tmpReceiverData.cell());
     }
 
@@ -250,7 +262,7 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
                                  timeStepWidth,
                                  tmpReceiverData,
                                  tmp,
-                                 timeEvaluated, // useless but the interface requires it
+                                 timeTransported, // useless but the interface requires it
                                  timeDerivatives,
                                  /*updateDisplacement=*/false);
 
@@ -258,7 +270,16 @@ void ReceiverClusterImpl<Cfg>::sampleReceiver(std::size_t cell,
     for (std::size_t step = 0; step < samplingSteps; ++step) {
       const auto coeffs = timeBasis.point(receiverTime - expansionPoint, timeStepWidth);
 
-      timeKernel_.evaluate(coeffs, timeDerivatives, timeEvaluated);
+      if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+        // the state, read back out of what the cell transports
+        timeKernel_.evaluate(coeffs, timeDerivatives, timeTransported);
+        kernel::transportToState<Cfg> toState;
+        toState.I = timeTransported;
+        toState.Q = timeEvaluated;
+        toState.execute();
+      } else {
+        timeKernel_.evaluate(coeffs, timeDerivatives, timeEvaluated);
+      }
 
       for (std::size_t j = 0; j < receiverCell.receiverIds.size(); ++j) {
         const auto receiverId = receiverCell.receiverIds[j];
@@ -349,6 +370,9 @@ parallel::runtime::HostActor::Staging
   deviceCollector_->gatherTo(bytes + dofsOffset_, runtime.stream());
   if constexpr (kernels::size<tensor::Qane<Cfg>>() > 0) {
     deviceCollectorAne_->gatherTo(bytes + dofsAneOffset_, runtime.stream());
+  }
+  if (deviceCollectorPoints_ != nullptr) {
+    deviceCollectorPoints_->gatherTo(bytes + pointsOffset_, runtime.stream());
   }
   return staging;
 }
@@ -471,6 +495,9 @@ void ReceiverClusterImpl<Cfg>::gatherDofs(parallel::runtime::StreamRuntime& runt
   if constexpr (kernels::size<tensor::Qane<Cfg>>() > 0) {
     deviceCollectorAne_->gatherToHost(runtime.stream());
   }
+  if (deviceCollectorPoints_ != nullptr) {
+    deviceCollectorPoints_->gatherToHost(runtime.stream());
+  }
   if (extraRuntime_.has_value()) {
     extraRuntime_->eventSync(runtime.eventRecord());
   }
@@ -530,6 +557,26 @@ void ReceiverClusterImpl<Cfg>::allocateData() {
           dofsAne, kernels::size<tensor::Qane<Cfg>>(), hostAccessible);
     }
 
+    // what the nodes of the cells hold beyond the polynomials, where each of them stops on its own
+    if constexpr (kernels::size<tensor::internalDeviation<Cfg>>() > 0) {
+      std::vector<real*> deviations;
+      deviations.reserve(receiverCells_.size() * copyCount_);
+      for (auto& receiverCell : receiverCells_) {
+        for (std::size_t copy = 0; copy < receiverCell.dataDevice.size(); ++copy) {
+          if (receiverCell.dataHost[copy]
+                  .template get<LTS::LocalIntegration>()
+                  .specific.stopsAtPoints) {
+            deviations.push_back(
+                receiverCell.dataDevice[copy].template get<LTS::InternalDeviation>());
+          }
+        }
+      }
+      if (!deviations.empty()) {
+        deviceCollectorPoints_ = std::make_unique<seissol::parallel::DataCollector<real>>(
+            deviations, tensor::internalDeviation<Cfg>::size(), hostAccessible);
+      }
+    }
+
     if (useHostActor(run_.env()) && !receiverCells_.empty()) {
       // the start of the step, then the DOFs, aligned for the kernels that read them
       const auto aligned = [](std::size_t bytes) {
@@ -537,11 +584,13 @@ void ReceiverClusterImpl<Cfg>::allocateData() {
       };
       dofsOffset_ = aligned(sizeof(double));
       dofsAneOffset_ = aligned(dofsOffset_ + deviceCollector_->gatheredBytes());
-      // grows only where the configuration has anelastic DOFs
-      // NOLINTNEXTLINE(misc-const-correctness)
       std::size_t bytes = dofsAneOffset_;
       if constexpr (kernels::size<tensor::Qane<Cfg>>() > 0) {
         bytes += deviceCollectorAne_->gatheredBytes();
+      }
+      if (deviceCollectorPoints_ != nullptr) {
+        pointsOffset_ = aligned(bytes);
+        bytes = pointsOffset_ + deviceCollectorPoints_->gatheredBytes();
       }
       hostQueue_ = std::make_unique<parallel::runtime::HostActor::Queue>(run_.hostActor(), bytes);
       // nothing runs on it then
@@ -558,6 +607,7 @@ void ReceiverClusterImpl<Cfg>::freeData() {
   hostQueue_.reset();
   deviceCollector_.reset(nullptr);
   deviceCollectorAne_.reset(nullptr);
+  deviceCollectorPoints_.reset(nullptr);
   extraRuntime_.reset();
 #ifdef ACL_DEVICE
   if (stepStart_ != &stepStartHost_) {

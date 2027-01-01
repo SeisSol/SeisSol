@@ -13,6 +13,7 @@
 #include "GeneratedCode/quantities.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Solver/GodunovFaceFlux.h"
 #include "WavePropagation/Solver/STP/Data.h"
 #include "WavePropagation/Solver/STP/Solver.h"
 
@@ -86,7 +87,8 @@ struct ZInvInitializer {
  */
 template <typename Cfg, typename MaterialT>
 struct SolverSetup<kernels::solver::stp::Solver<Cfg>, MaterialT>
-    : public SolverSetupDefaults<kernels::solver::stp::Solver<Cfg>, MaterialT> {
+    : public SolverSetupDefaults<kernels::solver::stp::Solver<Cfg>, MaterialT>,
+      public GodunovFaceFluxSetup<Cfg> {
   using Defaults = SolverSetupDefaults<kernels::solver::stp::Solver<Cfg>, MaterialT>;
 
   static void initializeSpecificLocalData(const MaterialT& material,

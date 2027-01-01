@@ -22,6 +22,8 @@ void DynamicRupture::addTo(Storage& storage) {
   Faces::addTo(storage);
   storage.add<TimeDofsPlus>(mask, Alignment, AllocationMode::HostOnly, true);
   storage.add<TimeDofsMinus>(mask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<SideLocalDataPlus>(mask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<SideLocalDataMinus>(mask, Alignment, AllocationMode::HostOnly, true);
   storage.add<TimeDerivativePlus>(mask, Alignment, AllocationMode::HostOnly, true);
   storage.add<TimeDerivativeMinus>(mask, Alignment, AllocationMode::HostOnly, true);
   storage.add<TimeDerivativePlusDevice>(mask, Alignment, AllocationMode::HostOnly, true);
@@ -38,6 +40,8 @@ void DynamicRupture::addTo(Storage& storage) {
   storage.add<DREnergyOutputVar>(mask, Alignment, allocationModeDR());
   storage.add<ImpAndEta>(mask, Alignment, allocationModeDR(), true);
   storage.add<ImpedanceMatrices>(mask, Alignment, allocationModeDR(), true);
+  storage.add<NodalImpedanceParams>(mask, Alignment, allocationModeDR(), true);
+  storage.add<SideBackground>(mask, Alignment, AllocationMode::HostOnly, true);
   storage.add<RuptureTime>(mask, Alignment, allocationModeDR());
 
   // NOTE: the number of stress sources per face is passed here.
@@ -207,6 +211,8 @@ void FaultSides::addTo(Storage& storage) {
   storage.add<FluxSolver>(mask, Alignment, allocationModeDR());
   storage.add<GodunovData>(mask, Alignment, allocationModeDR());
   storage.add<Absorption>(mask, Alignment, allocationModeDR());
+  storage.add<LocalData>(mask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<RestTrace>(mask, Alignment, allocationModeDR(), true);
 }
 
 } // namespace seissol

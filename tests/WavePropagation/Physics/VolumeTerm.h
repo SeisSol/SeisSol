@@ -10,11 +10,11 @@
 
 #include "Alignment.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Operands.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Solver/Interface.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <array>
 #include <cstddef>
@@ -57,25 +57,6 @@ constexpr bool FormsVolumeTermOf =
     !TakesVolumeFused<VolumeT>::value || TakesVolumeFused<kernel::derivative<Cfg>>::value;
 } // namespace volumeterm
 
-/// Hands a predictor or a corrector the buffer the volume term goes through, where the build
-/// forms the volume term in the predictor.
-template <typename Cfg, typename KernelT>
-void bindVolumeFused(KernelT& krnl, kernels::LocalTmp<Cfg>& tmp) {
-  if constexpr (volumeterm::TakesVolumeFused<KernelT>::value) {
-    krnl.volumeFused = tmp.volumeFused;
-  }
-}
-
-/// Hands a kernel the source term of the cell in whichever shape the cell carries it, as the host
-/// does: the one matrix of the cell, or the scalars at the sample points of its material.
-template <typename KernelT, typename LocalIntegrationT>
-void bindSourceTerm(KernelT& krnl, const LocalIntegrationT& local) {
-  if constexpr (volumeterm::ReadsCellSource<KernelT>::value) {
-    krnl.ET = local.specific.sourceMatrix;
-  }
-  kernels::bindSourceOperands(krnl, local);
-}
-
 /// Adds the volume term of the corrector of the configuration `Cfg` for the time integral
 /// `timeIntegrated` to `update`, with the operator `local` carries, the way a cell forms it.
 ///
@@ -89,35 +70,34 @@ void addVolumeTerm(Real<Cfg>* timeIntegrated, Real<Cfg>* update, const LocalInte
                 "the predictor of this build forms the volume term of its own field alone");
   constexpr bool FromPredictor = volumeterm::TakesVolumeFused<VolumeT>::value;
 
-  VolumeT volume{};
-  volume.bindGlobals(seissol::Pool<Cfg>::host());
-  volume.Q = update;
   kernels::LocalTmp<Cfg> tmp(0.0);
   if constexpr (FromPredictor) {
-    using DerivativeT = kernel::derivative<Cfg>;
     alignas(Alignment) std::array<real, yateto::computeFamilySize<tensor::dQ<Cfg>>()> derivatives{};
     alignas(Alignment) std::array<real, tensor::I<Cfg>::size()> integrated{};
 
-    DerivativeT derivative{};
+    kernel::derivative<Cfg> derivative{};
     derivative.bindGlobals(seissol::Pool<Cfg>::host());
-    kernels::bindStarOperands<Cfg>(derivative, local);
-    bindSourceTerm(derivative, local);
-    derivative.dQ(0) = timeIntegrated;
-    for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-      derivative.dQ(i) = derivatives.data() + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-    }
-    derivative.I = integrated.data();
-    for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-      derivative.power(i) = i == 0 ? 1 : 0;
-    }
-    bindVolumeFused(derivative, tmp);
+    kernels::bindOperands<Cfg>(
+        derivative,
+        kernels::heldBy(local),
+        kernels::operand<tensor::dQ>([&](std::size_t order) {
+          return order == 0
+                     ? timeIntegrated
+                     : derivatives.data() + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, order);
+        }),
+        kernels::operand<tensor::I>(integrated.data()),
+        kernels::operand<tensor::power>([](std::size_t order) { return order == 0 ? 1 : 0; }),
+        kernels::operand<tensor::volumeFused>(tmp.volumeFused));
     derivative.execute();
-  } else {
-    volume.I = timeIntegrated;
-    kernels::bindStarOperands<Cfg>(volume, local);
-    bindSourceTerm(volume, local);
   }
-  bindVolumeFused(volume, tmp);
+  // (one that takes the volume term from the predictor asks for no time integral)
+  VolumeT volume{};
+  volume.bindGlobals(seissol::Pool<Cfg>::host());
+  kernels::bindOperands<Cfg>(volume,
+                             kernels::heldBy(local),
+                             kernels::operand<tensor::Q>(update),
+                             kernels::operand<tensor::I>(timeIntegrated),
+                             kernels::operand<tensor::volumeFused>(tmp.volumeFused));
   volume.execute();
 }
 

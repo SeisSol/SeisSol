@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RECEIVERBASEDOUTPUT_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RECEIVERBASEDOUTPUT_H_
 
+#include "Core/Common/Executor.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Tree/Backmap.h"
 #include "Core/Parallel/Runtime/Stream.h"
@@ -17,6 +18,7 @@
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Output/PickpointSampling.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 
@@ -36,7 +38,10 @@ class ReceiverOutput {
   public:
   virtual ~ReceiverOutput() = default;
 
-  void setLtsData(DynamicRupture::Storage& userDrStorage);
+  /// The faces of the faults, `userDrStorage`, and their sides in another configuration,
+  /// `userFaultSides`.
+  void setLtsData(DynamicRupture::Storage& userDrStorage,
+                  const FaultSides::Storage& userFaultSides);
 
   void setFaceToLtsMap(::seissol::initializer::StorageBackmap<1>* map) { faceToLtsMap_ = map; }
   void setDrParameters(const seissol::initializer::parameters::DRParameters* userDrParameters) {
@@ -119,6 +124,7 @@ class ReceiverOutput {
 
   protected:
   DynamicRupture::Storage* drStorage_{nullptr};
+  const FaultSides::Storage* faultSides_{nullptr};
   const seissol::initializer::parameters::DRParameters* drParameters_{nullptr};
   ::seissol::initializer::StorageBackmap<1>* faceToLtsMap_{nullptr};
 
@@ -151,7 +157,7 @@ class ReceiverOutputImpl : public ReceiverOutput {
                            double dt,
                            double indt) override;
 
-  /// What the output knows about a point. All values are in double precision, also those that the
+  /// What the output knows about a point. The values are in double precision, also those that the
   /// friction law keeps in the precision of the configuration.
   template <typename Cfg>
   struct LocalInfo {
@@ -212,8 +218,15 @@ class ReceiverOutputImpl : public ReceiverOutput {
     double slipRateTangent1{};
     double slipRateTangent2{};
 
-    double faceAlignedValuesPlus[tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]]{};
-    double faceAlignedValuesMinus[tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]]{};
+    /// what crosses the face, on either side, at the point and in the coordinates of the face:
+    /// what a cell transports (see misc::TransportIndices)
+    double faceAlignedValuesPlus[misc::NumQuantities<Cfg>]{};
+    double faceAlignedValuesMinus[misc::NumQuantities<Cfg>]{};
+
+    /// the Riemann problem at the point, where it belongs to the point (NodalImpedance): formed
+    /// from what crosses the face there, and kept as the friction solve keeps it with its stresses
+    /// (FaultImpedances), whose helpers read it from there, in its precision
+    FaultStresses<Cfg, Executor::Device> node{};
 
     WaveSpeeds<Cfg>* waveSpeedsPlus{};
     WaveSpeeds<Cfg>* waveSpeedsMinus{};
@@ -320,6 +333,10 @@ class ReceiverOutputImpl : public ReceiverOutput {
   protected:
   template <typename Cfg>
   void computeLocalStresses(LocalInfo<Cfg>& local);
+  /// The Riemann problem at the point of `local`, where it belongs to the point (NodalImpedance),
+  /// from what crosses the face there, into local.node; nothing elsewhere.
+  template <typename Cfg>
+  static void computeNodalImpedance(LocalInfo<Cfg>& local);
   /// The tractions after the friction solve and the slip rate along (tangent1, tangent2), from the
   /// strength and its slope by the normal traction; the friction laws whose slip rate does not
   /// follow from the strength alone provide their own. A fault that holds has a slip rate of

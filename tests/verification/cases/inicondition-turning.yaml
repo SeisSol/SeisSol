@@ -48,3 +48,13 @@
     v1_f: 0.0
     v2_f: 0.0
     v3_f: 0.0
+[eps_xx, eps_yy, eps_zz, eps_xy, eps_yz, eps_xz, alpha, breakage]: !ConstantMap
+  map:
+    eps_xx: 0.0
+    eps_yy: 0.0
+    eps_zz: 0.0
+    eps_xy: 0.0
+    eps_yz: 0.0
+    eps_xz: 0.0
+    alpha: 0.0
+    breakage: 0.0

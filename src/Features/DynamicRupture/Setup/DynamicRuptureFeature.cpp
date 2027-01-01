@@ -9,6 +9,8 @@
 
 #include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
@@ -34,6 +36,7 @@
 #include "Features/DynamicRupture/Typedefs.h"
 #include "WavePropagation/Output/DofSync.h"
 #include "WavePropagation/Setup/MaterialPoints.h"
+#include "WavePropagation/Solver/Solver.h"
 
 #include <algorithm>
 #include <array>
@@ -81,6 +84,13 @@ void combineLayers(const solver::FaceLayout& layout,
   }
 }
 
+/// Whether a face of a fault needs what follows from the material of a side in the configuration
+/// `config` that is not its own, so that FaultSides holds the side of a ghost cell as well.
+bool faceNeedsMaterialOf(ConfigId config) {
+  return dispatchConfig(config,
+                        [](auto cfg) { return kernels::TransportsMoreThanState<decltype(cfg)>; });
+}
+
 /// Where the cells of the two sides of the fault face `face` of the mesh are, in the copy `copy` of
 /// the cells: that of the plus side, then that of the minus side. One of them may be a ghost cell.
 std::array<seissol::initializer::StoragePosition, 2>
@@ -108,7 +118,7 @@ DynamicRuptureFeature::DynamicRuptureFeature(
     double endTime,
     seissol::initializer::MaterialSource materialSource)
     : parameters_(std::make_shared<seissol::initializer::parameters::DRParameters>(parameters)),
-      energies_(storage_, globalData, outputs.stop), copyCount_(copyCount),
+      energies_(storage_, sides_, globalData, outputs.stop), copyCount_(copyCount),
       combineThreshold_(run.env().getOptional<std::size_t>("ICCOMBINE_DR")),
       materialSource_(std::move(materialSource)), loader_(run.modelLoader()) {
   logInfo() << "Initialize Friction Model";
@@ -153,8 +163,8 @@ void DynamicRuptureFeature::layoutFaces(const solver::FaceLayout& layout) {
   const auto& fault = layout.mesh.getFault();
   using FacesOfLayers = std::vector<std::vector<seissol::initializer::FaceOfCell>>;
   FacesOfLayers faultFaces(layout.colorMap.size());
-  // the sides whose cell is on this rank and computes in another configuration than the face, in
-  // the layer of the cell
+  // the sides whose cell computes in another configuration than the face, in the layer of the cell;
+  // that of a ghost cell only where the face needs something of it, in the copy layer
   FacesOfLayers sideFaces(layout.colorMap.size());
   std::vector<std::vector<FaultSideInformation>> sideInformation(layout.colorMap.size());
   // what is known of the faces with the layout: before the clusters get set up, which wait for the
@@ -185,13 +195,21 @@ void DynamicRuptureFeature::layoutFaces(const solver::FaceLayout& layout) {
           const auto cellLayer = layout.colorMap.argument(cellColor);
           information.cellLayers[side] = cellColor;
           information.sideConfigs[side] = cellLayer.config;
-          if (cellLayer.config != config && cellLayer.halo != HaloType::Ghost) {
-            positions[side].color = cellColor;
-            positions[side].cell = sideFaces[cellColor].size();
-            sideFaces[cellColor].push_back(
+          const bool onThisRank = cellLayer.halo != HaloType::Ghost;
+          if (cellLayer.config != config && (onThisRank || faceNeedsMaterialOf(cellLayer.config))) {
+            const auto sideColor =
+                onThisRank ? cellColor
+                           : layout.colorMap.colorId(seissol::initializer::LayerIdentifier(
+                                 HaloType::Copy, cellLayer.config, cellLayer.lts));
+            positions[side].color = sideColor;
+            positions[side].cell = sideFaces[sideColor].size();
+            sideFaces[sideColor].push_back(
                 seissol::initializer::FaceOfCell{.cell = cells[side], .side = sidesOfCells[side]});
-            sideInformation[cellColor].push_back(FaultSideInformation{
-                .meshFace = meshFace, .copy = copy, .side = static_cast<std::uint8_t>(side)});
+            sideInformation[sideColor].push_back(
+                FaultSideInformation{.meshFace = meshFace,
+                                     .copy = copy,
+                                     .side = static_cast<std::uint8_t>(side),
+                                     .onThisRank = onThisRank});
           }
         }
       }
@@ -260,7 +278,7 @@ void DynamicRuptureFeature::initOutputs(const solver::OutputSetup& setup) {
                                                     .fusedCount = setup.fusedCount,
                                                     .minimumTimestep = setup.minimumTimestep,
                                                     .endTime = setup.endTime});
-    output_->setLtsData(setup.cells, setup.backmap, storage_);
+    output_->setLtsData(setup.cells, setup.backmap, storage_, sides_);
     output_->setBackupTimeStamp(setup.backupTimeStamp);
     output_->init();
   }

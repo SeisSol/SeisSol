@@ -19,6 +19,7 @@
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Setup/FaultParameterDB.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/general/init.h"
 #include "GeneratedCode/general/kernel.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
@@ -110,7 +111,7 @@ void rotateTractionToCartesianStress(DynamicRupture::Layer& layer,
     // the frame of the fault at each of its points, which turns along a curved face
     const auto frames = faultFramesAtPoints<Cfg>(meshFace, mesh);
 
-    using namespace dr::misc::quantity_indices;
+    using namespace dr::misc::voigt;
     for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
       // if we read the traction in strike, dip and normal direction, we first transform it to
       // stress in cartesian coordinates
@@ -353,6 +354,39 @@ void BaseDRInitializer::readFault(DynamicRupture::Storage& drStorage) {
           }
           rotateStressToFaultCS(
               layer, stressInFaultCS, source, sourceCount, stress, faultMesh().mesh);
+        }
+        if constexpr (NodalImpedance<Cfg>) {
+          // Where the boundaries hold the background stress of a damaged material, the sides
+          // transport its perturbation, and the background is the fault's as much as the fault
+          // file's initial stress is: it is added to it, in the frame of the face, as the
+          // impedance of a point keeps it (model::damage::NodalImpedanceParameters).
+          const auto* parameters = layer.var<DynamicRupture::NodalImpedanceParams>(Cfg());
+          for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
+            for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
+                 ++pointIndex) {
+              const auto& point = parameters[ltsFace].at(pointIndex);
+              for (std::size_t component = 0; component < 6; ++component) {
+                stressInFaultCS[ltsFace * sourceCount + initialSource][component][pointIndex] +=
+                    point.heldBackground * point.background[component];
+              }
+            }
+          }
+        }
+        if constexpr (MayMeetDamagedSide<Cfg>) {
+          // Of a damaged side, a face that is not damaged itself reads the perturbation of the
+          // background stress alone, whether the boundaries hold it or not. So the background
+          // belongs to the initial stress of the fault here as well.
+          const auto* sideBackground = layer.var<DynamicRupture::SideBackground>(Cfg());
+          for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
+            for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>;
+                 ++pointIndex) {
+              const auto& background = sideBackground[ltsFace].at(pointIndex);
+              for (std::size_t component = 0; component < background.size(); ++component) {
+                stressInFaultCS[ltsFace * sourceCount + initialSource][component][pointIndex] +=
+                    static_cast<real>(background[component]);
+              }
+            }
+          }
         }
 
         auto* pressure = layer.var<DynamicRupture::StressSourcePressure>(Cfg());

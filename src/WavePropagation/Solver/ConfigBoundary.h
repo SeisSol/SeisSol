@@ -12,6 +12,8 @@
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Real.h"
+#include "Core/Common/TensorTraits.h"
+#include "Core/Kernels/OperandOf.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/CellLocalInformation.h"
@@ -62,11 +64,18 @@ namespace seissol::kernels {
  * kernels::applyFaceCorrectors).
  *
  * A companion, i.e. a configuration whose material varies inside a cell or whose cells may be
- * curved, has no such matrix of the side of the neighbor. Its faces towards another family take a
- * corrector of their own (CoupledCorrectors): fromCoupledCanonical hands it the trace of the
- * neighbor in the neighbor's quantities (coupledTrace), and kernel::coupledCorrector applies the
- * state at the face at every point of it, in the interface variables there (model::interfaceState),
- * with the matrices of CouplingLayout.
+ * curved, has no such matrix of the side of the neighbor, and neither has a damaged solid, whose
+ * flux is no matrix of its state. Their faces towards another family take a corrector of their own
+ * (CoupledCorrectors): fromCoupledCanonical hands it the trace of the neighbor in the neighbor's
+ * quantities (coupledTrace), and kernel::coupledCorrector applies the state at the face at every
+ * point of it, in the interface variables there (model::interfaceState), with the matrices of
+ * CouplingLayout.
+ *
+ * A damaged solid is a family of its own, and the canonical form of its family is all that its
+ * cells transport. The stress they evaluate has the background stress of their initial strain in
+ * it, which the cells of the other families do not carry: a face between the two takes it off the
+ * traces (generated::ConfigBoundaryKernels::CoupledBackground), with a row of the coupling matrix
+ * more, or with what it makes of the state at the points of the face (CouplingLayout).
  */
 template <typename Cfg, typename NeighborCfg>
 constexpr bool FamilyConvertible =
@@ -80,22 +89,28 @@ template <typename Cfg>
 constexpr std::size_t FamilyOf = model::familyIndex<model::MaterialOf<Cfg>>();
 
 /// Whether the faces of a cell of the configuration `Cfg` towards a medium of another kind take a
-/// corrector of their own (a companion), rather than the matrices of the two sides (see above).
+/// corrector of their own (a companion, a damaged solid), rather than the matrices of the two sides
+/// (see above).
 template <typename Cfg>
 constexpr bool CoupledCorrectors = generated::ConfigBoundaryKernels<Cfg>::CoupledCorrectors;
 
 /// Whether this build has such a corrector for the configuration `Cfg`: whether there is a medium
 /// of another kind that its cells can be next to.
 template <typename Cfg>
-constexpr bool HasCoupledCorrector =
-    CoupledCorrectors<Cfg> && (generated::ConfigBoundaryKernels<Cfg>::CorrectorHost[0] ||
-                               generated::ConfigBoundaryKernels<Cfg>::CorrectorHost[1] ||
-                               generated::ConfigBoundaryKernels<Cfg>::CorrectorHost[2]);
+constexpr bool HasCoupledCorrector = [] {
+  for (const bool host : generated::ConfigBoundaryKernels<Cfg>::CorrectorHost) {
+    if (host) {
+      return CoupledCorrectors<Cfg>;
+    }
+  }
+  return false;
+}();
 
 /// The conversion of Convertible between configurations of different families.
 template <typename Cfg, typename NeighborCfg>
 constexpr bool CoupledConvertible =
-    FamilyOf<Cfg> != FamilyOf<NeighborCfg> &&
+    FamilyOf<Cfg> != FamilyOf<NeighborCfg> && FamilyOf<Cfg> != model::NoFamily &&
+    FamilyOf<NeighborCfg> != model::NoFamily &&
     generated::ConfigBoundaryKernels<Cfg>::CoupledHost[FamilyOf<NeighborCfg>] &&
     generated::ConfigBoundaryKernels<NeighborCfg>::ToCanonicalHost &&
     Cfg::NumSimulations == NeighborCfg::NumSimulations;
@@ -136,12 +151,13 @@ constexpr bool DeviceConvertible =
      generated::ConfigBoundaryKernels<Cfg>::CorrectorDevice[FamilyOf<NeighborCfg>]);
 
 /**
- * What a face of a cell of the companion `Cfg` that takes a corrector of its own keeps
+ * What a face of a cell of the configuration `Cfg` that takes a corrector of its own keeps
  * (LTS::Coupling), one after the other, at every point of the face: the scaled outward normal, by
  * its components (faceNormal), and the matrices that make the state at the face, less the part of
  * it that the volume term of the cell has already, out of the interface variables of the cell
- * (couplingOwn) and of its neighbor (couplingNeighbor, by the family of the neighbor); see
- * initializer::InterfaceFace.
+ * (couplingOwn) and of its neighbor (couplingNeighbor, by the family of the neighbor); and where
+ * one of the two is a damaged solid, what its background stress makes of that per unit of time
+ * (couplingBackground). See initializer::InterfaceFace.
  */
 template <typename Cfg>
 struct CouplingLayout {
@@ -150,15 +166,62 @@ struct CouplingLayout {
   static constexpr std::size_t OwnOffset = NormalOffset + Cell::Dim * NormalStride;
   static constexpr std::size_t NeighborOffset = OwnOffset + tensor::couplingOwn<Cfg>::size();
 
+  /// Whether a face towards a neighbor of the family `family` takes the background stress of a
+  /// damaged solid off the traces.
+  static constexpr bool background(std::size_t family) {
+    return generated::ConfigBoundaryKernels<Cfg>::CoupledBackground[family];
+  }
+
+  static constexpr std::size_t backgroundOffset(std::size_t family) {
+    return NeighborOffset + tensor::couplingNeighbor<Cfg>::size(family);
+  }
+
   /// The reals a face towards a neighbor of the family `family` takes.
   static constexpr std::size_t size(std::size_t family) {
-    return NeighborOffset + tensor::couplingNeighbor<Cfg>::size(family);
+    return backgroundOffset(family) +
+           (background(family) ? kernels::size<tensor::couplingBackground<Cfg>>() : 0);
+  }
+
+  /// Where the operands of the corrector of a face towards a neighbor of the family `family` start
+  /// (see kernels::laidOutAs).
+  static constexpr std::size_t offsetOf(OperandOf<Cfg, tensor::faceNormal> /*operand*/,
+                                        std::size_t /*family*/,
+                                        std::size_t d) {
+    return NormalOffset + d * NormalStride;
+  }
+  static constexpr std::size_t offsetOf(OperandOf<Cfg, tensor::couplingOwn> /*operand*/,
+                                        std::size_t /*family*/) {
+    return OwnOffset;
+  }
+  static constexpr std::size_t offsetOf(OperandOf<Cfg, tensor::couplingNeighbor> /*operand*/,
+                                        std::size_t /*family*/,
+                                        std::size_t /*member*/) {
+    return NeighborOffset;
+  }
+  static constexpr std::size_t offsetOf(OperandOf<Cfg, tensor::couplingBackground> /*operand*/,
+                                        std::size_t family) {
+    return backgroundOffset(family);
   }
 };
 
+/// Whether the corrector of some face of the cells of the configuration `Cfg` depends on the length
+/// of the interval its traces are over: where it takes the background stress of a damaged solid
+/// off (CouplingLayout::background).
+template <typename Cfg>
+constexpr bool CorrectorTakesInterval = [] {
+  if constexpr (HasCoupledCorrector<Cfg>) {
+    for (const bool background : generated::ConfigBoundaryKernels<Cfg>::CoupledBackground) {
+      if (background) {
+        return true;
+      }
+    }
+  }
+  return false;
+}();
+
 /// The reals of what a face of a cell of the configuration `Cfg` towards a neighbor of the family
-/// `family` keeps of the coupling of both (LTS::Coupling): the coupling matrix, or what the
-/// corrector of a companion takes (CouplingLayout); zero if there is none.
+/// `family` keeps of the coupling of both (LTS::Coupling): the coupling matrix, or what a corrector
+/// of its own takes (CouplingLayout); zero if there is none.
 template <typename Cfg>
 constexpr std::size_t couplingSize(std::size_t family) {
   using Kernels = generated::ConfigBoundaryKernels<Cfg>;
@@ -176,8 +239,8 @@ constexpr std::size_t couplingSize(std::size_t family) {
 }
 
 /// The reals of the largest trace of a neighbor that a cell of the configuration `Cfg` reads: one
-/// of its own configuration, or for a companion one in the quantities of another family
-/// (coupledTrace).
+/// of its own configuration, or where its faces take correctors of their own, one in the quantities
+/// of another family (coupledTrace).
 template <typename Cfg>
 constexpr std::size_t neighborTraceSize() {
   if constexpr (HasCoupledCorrector<Cfg>) {
@@ -200,6 +263,9 @@ template <typename Cfg>
 bool coupledFace(const CellLocalInformation& cellInformation,
                  std::size_t face,
                  std::size_t* family = nullptr);
+
+/// Whether the conversion from the configuration `neighbor` into `cell` exists (Convertible).
+bool convertible(ConfigId cell, ConfigId neighbor);
 
 /// Whether the conversion from the configuration `neighbor` into `cell` exists on the device.
 bool deviceConvertible(ConfigId cell, ConfigId neighbor);
@@ -236,8 +302,8 @@ recording::ConditionalKey fromCanonicalKey();
 /// The batch of the conversion from the canonical form of the coupled family `family`.
 recording::ConditionalKey fromCoupledCanonicalKey(std::size_t family);
 
-/// The batch of the correctors of the faces `face` of the cells of a companion that are towards a
-/// neighbor of the family `family` and take one of their own (CoupledCorrector).
+/// The batch of the correctors of the faces `face` of the cells that are towards a neighbor of the
+/// family `family` and take one of their own (CoupledCorrector).
 recording::ConditionalKey correctorKey(std::size_t face, std::size_t family);
 
 /// The alignment of each part of the device scratch of a face.
@@ -328,12 +394,14 @@ class ConfigBoundary {
   };
 
   /// Evaluates what the neighbor of the configuration `NeighborCfg` wrote on the face `face`
-  /// (`faceNeighbor`) over the interval of the cell, and converts it into `traceBuffer`, with the
-  /// coupling matrix of the face `coupling` if the neighbor is of another family.
+  /// (`faceNeighbor`) over the interval of the cell, of the length `interval`, and converts it into
+  /// `traceBuffer`, with the coupling matrix of the face `coupling` if the neighbor is of another
+  /// family.
   template <typename NeighborCfg>
   static void computeNeighborTrace(const CellLocalInformation& cellInformation,
                                    std::size_t face,
                                    const Neighbor& neighbor,
+                                   double interval,
                                    const real* coupling,
                                    const void* faceNeighbor,
                                    real* traceBuffer);
@@ -348,6 +416,8 @@ class ConfigBoundary {
   std::vector<std::optional<Neighbor>> neighbors_;
   // the constants of the device kernels, as the GlobalData of each configuration
   std::vector<const void*> devicePools_;
+  // the length of the interval of the cell that the traces integrate over (see setIntervals)
+  double interval_{};
   bool empty_{true};
 };
 

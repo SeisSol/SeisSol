@@ -36,21 +36,22 @@ TEST_CASE_TEMPLATE("The moments of the unknowns are in double precision" *
 
   // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 generator(20261223);
-  alignas(Alignment) Real<Cfg> dofs[tensor::Q<Cfg>::size()]{};
-  auto dofsView = init::Q<Cfg>::view::create(dofs);
+  // (what a cell transports, which is its state where the flux of the solver is linear)
+  alignas(Alignment) Real<Cfg> dofs[tensor::I<Cfg>::size()]{};
+  auto dofsView = init::I<Cfg>::view::create(dofs);
   fillRandom(dofsView, generator);
 
   alignas(Alignment) double linear[tensor::momentQ<Cfg>::size()]{};
   runtime::kernel::momentQCompute linearKrnl;
   linearKrnl.momentQ = runtime::init::momentQ::view(Variant, linear);
-  linearKrnl.Q = runtime::init::Q::view(Variant, dofs);
+  linearKrnl.I = runtime::init::I::view(Variant, dofs);
   linearKrnl.execute(Variant);
   auto linearView = init::momentQ<Cfg>::view::create(linear);
 
   alignas(Alignment) double quadratic[tensor::momentQQ<Cfg>::size()]{};
   runtime::kernel::momentQQCompute quadraticKrnl;
   quadraticKrnl.momentQQ = runtime::init::momentQQ::view(Variant, quadratic);
-  quadraticKrnl.Q = runtime::init::Q::view(Variant, dofs);
+  quadraticKrnl.I = runtime::init::I::view(Variant, dofs);
   quadraticKrnl.execute(Variant);
   auto quadraticView = init::momentQQ<Cfg>::view::create(quadratic);
 

@@ -46,6 +46,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/Operands.h"
 #include "FaceTraces.h"
 #include "GeneratedCode/coefficients.h"
 #include "GeneratedCode/init.h"
@@ -78,11 +79,11 @@ namespace seissol::unit_test {
 namespace facecorrectortest {
 
 /// The configurations whose setup makes the operators of a face from the Godunov state and the
-/// coefficient matrix of the normal. Their corrector lifts into the field, or with the solver that
-/// keeps the memory variables apart into the extended field, which has theirs as well
-/// (weightadjusted::Lifted).
+/// coefficient matrix of the normal: not those of a damaged medium, whose flux depends on its
+/// state. Their corrector lifts into the field, or with the solver that keeps the memory variables
+/// apart into the extended field, which has theirs as well (weightadjusted::Lifted).
 template <typename Cfg>
-struct HasFaceOperators : std::true_type {};
+struct HasFaceOperators : std::bool_constant<Cfg::Solver != SolverType::NonLinearCK> {};
 
 /// Those of them whose setup folds the map of a boundary condition into the operator of the cell's
 /// own side. Where the cells may be curved, a condition works at the points of the face instead
@@ -559,9 +560,10 @@ void compareFoldedBoundary() {
     if constexpr (appliesFoldApart<Cfg>(FaceType::Dirichlet)) {
       kernel::foldedBoundaryFlux<Cfg> foldedFlux{};
       foldedFlux.bindGlobals(seissol::Pool<Cfg>::host());
-      bindLiftTarget(foldedFlux, update.data());
-      foldedFlux.I = dofs.data();
-      foldedFlux.AplusT = localData.nApNm1[face];
+      kernels::bindOperands<Cfg>(foldedFlux,
+                                 liftTarget<Cfg>(update.data()),
+                                 kernels::operand<tensor::I>(dofs.data()),
+                                 kernels::heldBy(localData, face));
       foldedFlux.execute(face);
     }
 

@@ -11,6 +11,7 @@
 #include "Core/Common/Marker.h"
 #include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
@@ -19,7 +20,7 @@
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
-#include "WavePropagation/Solver/StarOperands.h"
+#include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #ifdef ACL_DEVICE
@@ -27,7 +28,6 @@
 #include "Core/Memory/Batch/EncodedConstants.h"
 
 #include <Device/device.h>
-#include <yateto.h>
 #endif
 
 namespace seissol::kernels {
@@ -56,14 +56,16 @@ class WeightAdjustment {
 #endif
   }
 
-  /// `bindTarget` hands the kernel that field: the degrees of freedom, or the extended field of a
-  /// solver that keeps the memory variables apart.
-  template <typename BindT>
-  void apply(LTS::Ref<Cfg>& data, const BindT& bindTarget) const {
+  /// `target` is that field, the operand the kernel adds to: the degrees of freedom, as
+  /// operand<tensor::Q>(update), or the extended field of a solver that keeps the memory variables
+  /// apart.
+  template <typename TargetT>
+  void apply(LTS::Ref<Cfg>& data, const TargetT& target) const {
     KernelT krnl = prototype_;
-    bindTarget(krnl);
-    krnl.fluxBuffer = data.template get<LTS::FluxBuffer>();
-    kernels::bindWeightOperands(krnl, data.template get<LTS::LocalIntegration>());
+    bindOperands<Cfg>(krnl,
+                      target,
+                      operand<tensor::fluxBuffer>(data.template get<LTS::FluxBuffer>()),
+                      heldBy(data.template get<LTS::LocalIntegration>()));
     krnl.execute();
   }
 
@@ -84,33 +86,24 @@ class WeightAdjustment {
 #endif
   }
 
-  /// The same as apply for the weight-adjusted cells of a batch; `bindTarget` hands the kernel the
-  /// field from the entry of the batch.
-  template <typename BindT>
+  /// The same as apply for the weight-adjusted cells of a batch, with a variable of it for
+  /// `target`.
+  template <typename TargetT>
   void applyBatched(SEISSOL_GPU_PARAM recording::ConditionalTable& table,
                     SEISSOL_GPU_PARAM parallel::runtime::StreamRuntime& runtime,
-                    SEISSOL_GPU_PARAM const BindT& bindTarget) const {
+                    SEISSOL_GPU_PARAM const TargetT& target) const {
 #ifdef ACL_DEVICE
     using namespace seissol::recording;
     const ConditionalKey key(*KernelNames::WeightAdjust);
     if (table.contains(key)) {
-      auto& entry = table[key];
-      const auto numElements = entry.template get<real*>(inner_keys::Wp::Id::FluxBuffer)->getSize();
       DeviceKernelT krnl = devicePrototype_;
-      krnl.numElements = numElements;
-      bindTarget(krnl, entry);
-      krnl.fluxBuffer = const_cast<const real**>(
-          entry.template get<real*>(inner_keys::Wp::Id::FluxBuffer)->getDeviceDataPtr());
-      kernels::bindWeightOperandsBatched<Cfg>(
+      bindOperandsBatched<Cfg>(
           krnl,
-          const_cast<const real**>(
-              entry.template get<real*>(inner_keys::Wp::Id::LocalIntegrationData)
-                  ->getDeviceDataPtr()));
-      auto tmpMem = runtime.memoryHandle<real>((yateto::getMaxTmpMemRequired(krnl) * numElements) /
-                                               sizeof(real));
-      krnl.linearAllocator.initialize(tmpMem.get());
-      krnl.streamPtr = runtime.stream();
-      krnl.execute();
+          table[key],
+          target,
+          operand<tensor::fluxBuffer>(inner_keys::Wp::Id::FluxBuffer),
+          heldBy<LocalIntegrationData<Cfg>>(inner_keys::Wp::Id::LocalIntegrationData));
+      runBatched<Cfg>(krnl, runtime);
     }
 #endif
   }
@@ -130,14 +123,14 @@ template <typename Cfg>
 class WeightAdjustment<false, Cfg> {
   public:
   void setGlobalData(const CompoundGlobalData<Cfg>& /*global*/) {}
-  template <typename BindT>
-  void apply(LTS::Ref<Cfg>& /*data*/, const BindT& /*bindTarget*/) const {}
+  template <typename TargetT>
+  void apply(LTS::Ref<Cfg>& /*data*/, const TargetT& /*target*/) const {}
   static void clearBatched(recording::ConditionalTable& /*table*/,
                            parallel::runtime::StreamRuntime& /*runtime*/) {}
-  template <typename BindT>
+  template <typename TargetT>
   void applyBatched(recording::ConditionalTable& /*table*/,
                     parallel::runtime::StreamRuntime& /*runtime*/,
-                    const BindT& /*bindTarget*/) const {}
+                    const TargetT& /*target*/) const {}
   [[nodiscard]] static PerformanceEstimate metrics() { return {}; }
 };
 

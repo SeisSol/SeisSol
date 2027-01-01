@@ -6,8 +6,9 @@
 # SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
 # The solid of material-elastic.yaml in group 1, the near half of mat48, also as
-# the stiffness tensor that an anisotropic configuration reads, and a sandstone
-# saturated with water in group 2, the far half: the face between them is sealed.
+# the undamaged moduli of a damaged one and as the stiffness tensor that an
+# anisotropic configuration reads, and a sandstone saturated with water in group
+# 2, the far half: the face between them is sealed.
 !Any
 components:
   - !GroupFilter
@@ -17,6 +18,17 @@ components:
         rho:    2700.0
         mu:     3.24e10
         lambda: 3.24e10
+        lambda0: 3.24e10
+        mu0:     3.24e10
+        gammaR:  3.7e10
+        xi0:     0.75
+        Cd:      0.0
+        eps_xx0: 0.0
+        eps_yy0: 0.0
+        eps_zz0: 0.0
+        eps_xy0: 0.0
+        eps_yz0: 0.0
+        eps_xz0: 0.0
         c11: 9.72e+10
         c12: 3.24e+10
         c13: 3.24e+10

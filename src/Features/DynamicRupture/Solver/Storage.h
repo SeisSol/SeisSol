@@ -24,10 +24,11 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Solver/FaultFluxLayout.h"
-#include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/Solver/Solver.h"
 
 #include <array>
 #include <cstdint>
+#include <type_traits>
 
 namespace seissol {
 
@@ -77,6 +78,13 @@ struct DynamicRupture {
   /// the lift of a side (see kernels::FaultFluxLayout)
   template <typename Cfg>
   using FluxSolverArray = Real<Cfg>[kernels::FaultFluxLayout<Cfg>::Size];
+  /// what the solver of a side keeps of the material of its cell (SolverOf<Cfg>::LocalData), where
+  /// a cell transports more than its state (kernels::TransportsMoreThanState); nothing elsewhere
+  struct NoSideLocalData {};
+  template <typename Cfg>
+  using SideLocalData = std::conditional_t<kernels::TransportsMoreThanState<Cfg>,
+                                           typename kernels::SolverOf<Cfg>::LocalData,
+                                           NoSideLocalData>;
 
   // What the cells of the two sides hold is in the reals and the layout of their own configurations
   // (DRFaceInformation::sideConfigs), so the pointers to it carry no type.
@@ -85,6 +93,13 @@ struct DynamicRupture {
   struct TimeDofsPlus : public initializer::Variable<void*> {};
   /// pointer to the degrees of freedom of the cell on the minus side, on the host
   struct TimeDofsMinus : public initializer::Variable<void*> {};
+  /// what the solver of either side keeps of the material of its cell, where the elementwise output
+  /// forms what the cell transports from its state with it (see SideLocalData); kept for both
+  /// sides, so that a fault across a rank boundary reads the material of the far side as well. Of a
+  /// side in another configuration, FaultSides holds it.
+  struct SideLocalDataPlus : public initializer::VariantVariable<SideLocalData> {};
+  /// as SideLocalDataPlus, of the minus side
+  struct SideLocalDataMinus : public initializer::VariantVariable<SideLocalData> {};
   /// pointer to the traces of the time derivatives of the cell on the plus side on the face, in the
   /// parametrisation of that side (LTS::FaceBuffers), on the host
   struct TimeDerivativePlus : public initializer::Variable<void*> {};
@@ -95,7 +110,7 @@ struct DynamicRupture {
   /// as TimeDerivativeMinus, to those on the device
   struct TimeDerivativeMinusDevice : public initializer::Variable<void*> {};
   /// where the plus and the minus side are in the storage of FaultSides: the null position for a
-  /// side in the configuration of the face, and for a ghost cell
+  /// side in the configuration of the face, and for a ghost cell of which FaultSides holds nothing
   struct OtherSides : public initializer::Variable<std::array<initializer::StoragePosition, 2>> {};
   /// the state that the friction law imposes on the plus side, per quantity and point, integrated
   /// over the time step, in the coordinates of the face; the cell there takes its flux from it
@@ -122,6 +137,13 @@ struct DynamicRupture {
   struct ImpAndEta : public initializer::VariantVariable<seissol::dr::ImpedancesAndEta> {};
   /// the matrices of the Riemann problem of the face; see dr::ImpedanceMatricesOf
   struct ImpedanceMatrices : public initializer::VariantVariable<seissol::dr::ImpedanceMatrices> {};
+  /// what the impedance of a point needs from the material of the two sides, where it belongs to
+  /// the point and the timestep (dr::NodalImpedance)
+  struct NodalImpedanceParams
+      : public initializer::VariantVariable<seissol::dr::NodalImpedanceParameters> {};
+  /// the background stress of a damaged side of a face that is not damaged itself, which the
+  /// initial stress of the face takes in
+  struct SideBackground : public initializer::VariantVariable<seissol::dr::SideBackground> {};
   /// the stress (Pa) of every source of this face, per point, in the coordinates of the face: the
   /// nucleations, then the initial state; see dr::stressSourceCount
   struct StressSourceInFaultCS : public initializer::VariantVariable<PointStresses> {};
@@ -195,8 +217,17 @@ struct DynamicRupture {
  * the layer and the configuration of its cell, a cell of this rank. A side holds what the cell
  * applies of the face (LTS::DRMapping) in its own reals and layout: the state the face imposes on
  * it, which the face converts after every step (see kernels::FaultConfigBoundary), and the lift.
+ *
+ * Of a cell that transports more than its state, i.e. a damaged solid, the face also needs what
+ * follows from the material of the cell. So a side whose cell is a ghost cell is here as well then,
+ * in the copy layer of its time cluster, for LocalData and RestTrace alone.
  */
 struct FaultSides {
+  struct NoTrace {};
+  template <typename Cfg>
+  using RestTraceArray = std::conditional_t<kernels::TransportsMoreThanState<Cfg>,
+                                            Real<Cfg>[kernels::SolverOf<Cfg>::FaceTraceSize],
+                                            NoTrace>;
   /// which face of the mesh it is, and which side of it
   struct SideInformation : public initializer::Variable<FaultSideInformation> {};
   /// the state that the face imposes on the cell, summed up over the step
@@ -207,6 +238,11 @@ struct FaultSides {
   struct GodunovData : public initializer::VariantVariable<DRGodunovData> {};
   /// what the side takes out of the part of its own waves that the face does not read
   struct Absorption : public initializer::VariantVariable<seissol::dr::FaultAbsorption> {};
+  /// what the solver of the cell keeps of its material, as DynamicRupture::SideLocalDataPlus
+  struct LocalData : public initializer::VariantVariable<DynamicRupture::SideLocalData> {};
+  /// what the cell writes on the face per unit of time as long as nothing moves (see
+  /// initializer::backgroundTrace()): the trace of the background stress of a damaged solid
+  struct RestTrace : public initializer::VariantVariable<RestTraceArray> {};
 
   using Storage = initializer::Storage;
   using Layer = initializer::Layer;

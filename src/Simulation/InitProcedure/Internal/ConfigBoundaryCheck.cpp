@@ -56,7 +56,8 @@ std::vector<std::uint32_t> collectConfigBoundaries(LTS::Storage& storage) {
         if (cellInformation[cell].faceTypes[face] == FaceType::DynamicRupture) {
           boundary |= DynamicRuptureFace;
         }
-        // a variant of the configuration reads the cell as it is (kernels::traceCompatible)
+        // a variant of the configuration reads the cell as it is (kernels::traceCompatible), but
+        // for one of a damaged solid, which converts it as any other configuration does
         if (!kernels::traceCompatible(config, neighborConfig)) {
           boundary |= AnyFace;
         }
@@ -108,18 +109,18 @@ void checkConfigBoundaries(LTS::Storage& storage) {
       const auto& firstValue = configValue(first);
       const auto& secondValue = configValue(second);
       const auto pair = "between " + configName(firstValue) + " and " + configName(secondValue);
-      // the cells of any two materials can be face neighbors (see model::coupledGodunov)
+      // the cells of any two materials of the families can be face neighbors (see
+      // model::coupledGodunov)
       const bool sameSimulations = firstValue.numSimulations == secondValue.numSimulations;
-      if ((boundary & AnyFace) != 0 && baseConfig(first) == baseConfig(second)) {
-        // the companions of a configuration read its traces as they are, which needs the same
-        // traces of the time derivatives (MATERIAL_NARROW_DERIVATIVES=ON)
-        ++problemCount;
-        problems << "\n  faces " << pair
-                 << ": the traces of their time derivatives differ (MATERIAL_NARROW_DERIVATIVES)";
-      }
+      const bool convertible =
+          kernels::convertible(first, second) && kernels::convertible(second, first);
       if ((boundary & AnyFace) != 0 && !sameSimulations) {
         ++problemCount;
         problems << "\n  faces " << pair << ": they fuse a different number of simulations";
+      }
+      if ((boundary & AnyFace) != 0 && sameSimulations && !convertible) {
+        ++problemCount;
+        problems << "\n  faces " << pair << ": no conversion between them";
       }
       if ((boundary & DynamicRuptureFace) != 0) {
         const auto obstacle = obstacleToFault(first, second);
@@ -128,7 +129,7 @@ void checkConfigBoundaries(LTS::Storage& storage) {
           problems << "\n  dynamic rupture faces " << pair << ": " << obstacle;
         }
       }
-      if ((boundary & AnyFace) != 0 && isDeviceOn() && sameSimulations &&
+      if ((boundary & AnyFace) != 0 && isDeviceOn() && sameSimulations && convertible &&
           !(kernels::deviceConvertible(first, second) &&
             kernels::deviceConvertible(second, first))) {
         ++problemCount;

@@ -22,6 +22,8 @@
 // - a state that is the same everywhere, and that the friction law leaves alone, stays as it is,
 // also
 //   on a face along which the coordinates of the fault turn.
+// A damaged side next to a face that is not damaged has a background stress, which the friction law
+// does not see (kernels::TakesBackgroundOff): all of this holds for what the side has beyond it.
 
 #include <doctest.h>
 
@@ -50,9 +52,13 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Physics/FaceTraces.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Physics/Quantities.h"
+#include "WavePropagation/Physics/damage/Datastructures.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
+#include "WavePropagation/Solver/Setup.h"
 #include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
+#include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -150,7 +156,10 @@ Matrix valuesOf(ViewT& view, std::size_t sim) {
 /// has them in a trace, they come last, and nothing at a fault reads them.
 template <typename Cfg>
 constexpr std::size_t NamedQuantities =
-    std::min<std::size_t>(dr::misc::NumQuantities<Cfg>, model::MaterialOf<Cfg>::Quantities.size());
+    kernels::TransportsMoreThanState<Cfg>
+        ? dr::misc::NumQuantities<Cfg>
+        : std::min<std::size_t>(dr::misc::NumQuantities<Cfg>,
+                                model::MaterialOf<Cfg>::Quantities.size());
 
 /// A trace on a face of the configuration `Cfg`: a row per function, a column per quantity with a
 /// name.
@@ -168,11 +177,31 @@ Matrix stateOf(Real<Cfg>* state, std::size_t sim) {
   return valuesOf<Cfg>(view, sim).leftCols(NamedQuantities<Cfg>);
 }
 
-/// The names of those quantities.
+/// The names of those quantities: those of the state of a cell, or where it transports more than
+/// that, those that it transports, with the names that the stress and the velocity have in the
+/// other media.
 template <typename Cfg>
 std::vector<std::string> quantitiesOf() {
-  const auto& names = model::MaterialOf<Cfg>::Quantities;
-  return {names.begin(), names.begin() + NamedQuantities<Cfg>};
+  using Material = model::MaterialOf<Cfg>;
+  if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+    static const std::array<std::string, 6> Components{"xx", "yy", "zz", "xy", "yz", "xz"};
+    std::vector<std::string> names;
+    for (const auto& group : Material::TransportGroups) {
+      const std::string name(group.role == model::FaceRole::Traction ? "s" : group.name);
+      for (std::size_t i = 0; i < group.extent(); ++i) {
+        if (group.kind == model::QuantityKind::SymTensor2) {
+          names.push_back(name + "_" + Components[i]);
+        } else {
+          names.push_back(group.extent() > 1 ? name + std::to_string(i + 1) : name);
+        }
+      }
+    }
+    REQUIRE(names.size() == dr::misc::NumQuantities<Cfg>);
+    return names;
+  } else {
+    const auto& names = Material::Quantities;
+    return {names.begin(), names.begin() + NamedQuantities<Cfg>};
+  }
 }
 
 /// `values`, with a column per quantity of `from`, with one per quantity of `into`: zero for those
@@ -214,19 +243,34 @@ inline Frame bentFrame(const std::array<double, 2>& point) {
 /// The rotation of the quantities of the configuration `Cfg` into the coordinates `frame`.
 template <typename Cfg>
 Matrix rotationIntoFault(const Frame& frame = PlaneFrame) {
-  std::array<Real<Cfg>, tensor::T<Cfg>::size()> matT{};
-  std::array<Real<Cfg>, tensor::Tinv<Cfg>::size()> matTinv{};
-  auto viewT = init::T<Cfg>::view::create(matT.data());
-  auto viewTinv = init::Tinv<Cfg>::view::create(matTinv.data());
-  model::getFaceRotationMatrix<Cfg>(frame.normal, frame.tangent1, frame.tangent2, viewT, viewTinv);
   constexpr auto Quantities = dr::misc::NumQuantities<Cfg>;
   Matrix rotation = Matrix::Zero(Quantities, Quantities);
-  for (std::size_t row = 0; row < Quantities; ++row) {
-    for (std::size_t column = 0; column < Quantities; ++column) {
-      if (viewTinv.isInRange(row, column)) {
-        rotation(row, column) = viewTinv(row, column);
+  const auto take = [&](const auto& view) {
+    for (std::size_t row = 0; row < Quantities; ++row) {
+      for (std::size_t column = 0; column < Quantities; ++column) {
+        if (view.isInRange(row, column)) {
+          rotation(row, column) = view(row, column);
+        }
       }
     }
+  };
+  if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+    std::array<Real<Cfg>, tensor::transportTinv<Cfg>::size()> matTinv{};
+    auto viewTinv = init::transportTinv<Cfg>::view::create(matTinv.data());
+    model::detail::writeRotationBlocks<true>(model::MaterialOf<Cfg>::TransportGroups,
+                                             frame.normal,
+                                             frame.tangent1,
+                                             frame.tangent2,
+                                             viewTinv);
+    take(viewTinv);
+  } else {
+    std::array<Real<Cfg>, tensor::T<Cfg>::size()> matT{};
+    std::array<Real<Cfg>, tensor::Tinv<Cfg>::size()> matTinv{};
+    auto viewT = init::T<Cfg>::view::create(matT.data());
+    auto viewTinv = init::Tinv<Cfg>::view::create(matTinv.data());
+    model::getFaceRotationMatrix<Cfg>(
+        frame.normal, frame.tangent1, frame.tangent2, viewT, viewTinv);
+    take(viewTinv);
   }
   return rotation;
 }
@@ -246,7 +290,7 @@ std::vector<Matrix> rotationsAtPoints(bool bent) {
 /// only for a configuration whose cells may be curved.
 template <typename Cfg>
 void setRotation(DRGodunovData<Cfg>& godunovData, bool bent) {
-  if constexpr (Curvilinear<Cfg>) {
+  if constexpr (MayBeCurved<Cfg>) {
     const auto rotations = rotationsAtPoints<Cfg>(bent);
     init::TinvTPoints<Cfg>::view::create(godunovData.dataTinvT)
         .forall([&](const auto* entry, auto& value) {
@@ -304,7 +348,7 @@ inline ConfigProperties propertiesOf(ConfigId config) {
                                 NamedQuantities<Cfg>, NamedQuantities<Cfg>),
                             .rule = ruleOfFault<Cfg>(),
                             .isDouble = std::is_same_v<Real<Cfg>, double>,
-                            .mayBeCurved = Curvilinear<Cfg>,
+                            .mayBeCurved = MayBeCurved<Cfg>,
                             .velocityAsChange = FaultSubtractsOwnTrace<Cfg>};
   });
 }
@@ -360,6 +404,37 @@ std::vector<double> timeWeights() {
   return weights;
 }
 
+/// What the solver of a cell of the configuration `Cfg` keeps of its material: of a damaged solid
+/// whose moduli and whose initial strain are of the size of one, as the states of the checks are,
+/// and vary from point to point where the configuration can hold that.
+template <typename Cfg>
+void fillLocalData(DynamicRupture::SideLocalData<Cfg>& localData) {
+  if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+    using Material = model::MaterialOf<Cfg>;
+    using Setup = model::SolverSetup<kernels::SolverOf<Cfg>, Material>;
+    Material material{};
+    material.rho = 1.3;
+    material.lambda0 = 1.1;
+    material.mu0 = 0.9;
+    material.gammaR = 0.7;
+    material.xi0 = -0.8;
+    material.epsInitXX = -0.4;
+    material.epsInitYY = 0.1;
+    material.epsInitZZ = -0.2;
+    material.epsInitXY = 0.3;
+    material.epsInitXZ = -0.1;
+    model::initializeSpecificLocalData<Cfg>(material, 0.0, &localData);
+    if constexpr (NodalParameters<Cfg>) {
+      LTS::NodalMaterialArray<Cfg> samples{};
+      for (std::size_t node = 0; node < samples.size(); ++node) {
+        samples[node] = material;
+        samples[node].mu0 += 0.1 * std::sin(1.0 + static_cast<double>(node));
+      }
+      Setup::initializeNodalParameters(samples, &localData);
+    }
+  }
+}
+
 /// Gives the side of a face a random admittance that couples the components, and its inverse.
 template <typename Cfg>
 void fillAbsorption(dr::FaultAbsorption<Cfg>& absorption, std::mt19937& generator) {
@@ -375,7 +450,7 @@ void fillAbsorption(dr::FaultAbsorption<Cfg>& absorption, std::mt19937& generato
  * Three faces of a fault in the configuration `Cfg`, plane or bent ones. Next to the first one, the
  * cell of the plus side is in the configuration `other`, and next to the second one that of the
  * minus side; the third one lies between two cells in the configuration of the faces. The sides
- * wrote random traces over the step.
+ * wrote random traces over the step, and a side that has a background stress has a random one.
  */
 template <typename Cfg>
 class FaultFaces {
@@ -406,10 +481,17 @@ class FaultFaces {
     dispatchConfig(other, [&](auto sideCfg) {
       using SideCfg = decltype(sideCfg);
       for (std::size_t face = 0; face < 2; ++face) {
+        sides_.layer(0).template var<FaultSides::SideInformation>()[face] =
+            FaultSideInformation{.meshFace = face, .side = static_cast<std::uint8_t>(face)};
         setRotation<SideCfg>(sides_.layer(0).template var<FaultSides::GodunovData>(SideCfg())[face],
                              bent);
         fillAbsorption<SideCfg>(
             sides_.layer(0).template var<FaultSides::Absorption>(SideCfg())[face], generator_);
+        fillLocalData<SideCfg>(
+            sides_.layer(0).template var<FaultSides::LocalData>(SideCfg())[face]);
+        if constexpr (kernels::TransportsMoreThanState<SideCfg>) {
+          fill(restTraceOf<SideCfg>(face), kernels::SolverOf<SideCfg>::FaceTraceSize);
+        }
       }
     });
   }
@@ -424,8 +506,33 @@ class FaultFaces {
     return isOther(face, side) ? other_ : configIdOf<Cfg>();
   }
 
+  /// What a face needs of the side `side` of the face `face` to read what its cell has.
+  kernels::FaultSideData dataOf(std::size_t face, std::size_t side) {
+    return kernels::faultSideData<Cfg>(layer(), sides_, face, side);
+  }
+
+  /// Puts the side in the other configuration of the face `face` on another rank.
+  void moveToAnotherRank(std::size_t face) {
+    sides_.layer(0).template var<FaultSides::SideInformation>()[face].onThisRank = false;
+  }
+
+  /// The trace of the background stress that the side `side` of the face `face` has per unit of
+  /// time, and that the friction law does not see: in the configuration of the side.
+  Matrix background(std::size_t face, std::size_t side, std::size_t sim) {
+    return dispatchConfig(configOf(face, side), [&](auto sideCfg) -> Matrix {
+      using SideCfg = decltype(sideCfg);
+      if constexpr (kernels::TakesBackgroundOff<Cfg, SideCfg>) {
+        return traceOf<SideCfg>(restTraceOf<SideCfg>(face), sim);
+      } else {
+        return Matrix::Zero(tensor::faceTrace<SideCfg>::Shape[multisim::BasisDim<SideCfg>],
+                            NamedQuantities<SideCfg>);
+      }
+    });
+  }
+
   /// Lets the side `side` of the face `face` write a state that is the same everywhere on it and
-  /// over the whole step, and returns that state: a value per quantity.
+  /// over the whole step, and returns that state: a value per quantity. A background stress of the
+  /// side is the same everywhere then as well.
   Matrix writeConstant(std::size_t face, std::size_t side) {
     return dispatchConfig(configOf(face, side), [&](auto sideCfg) {
       using SideCfg = decltype(sideCfg);
@@ -434,6 +541,9 @@ class FaultFaces {
       const Eigen::VectorXd one =
           functions.colPivHouseholderQr().solve(Eigen::VectorXd::Ones(functions.rows()));
       Matrix state(1, ofSide.quantities.size());
+      for (std::size_t quantity = 0; quantity < ofSide.quantities.size(); ++quantity) {
+        state(0, quantity) = std::sin(1.0 + static_cast<double>(quantity + side));
+      }
 
       auto* derivatives = static_cast<Real<SideCfg>*>(derivativesOf(face, side));
       std::fill_n(derivatives,
@@ -441,19 +551,41 @@ class FaultFaces {
                   static_cast<Real<SideCfg>>(0));
       // The first function of every basis in time is the function one. A trace per function of it
       // is a tensor of its own, or a slice of one tensor for all of them.
-      auto view = init::faceDerivatives<SideCfg>::template view<0>::create(derivatives);
       constexpr bool OneTensor =
           std::extent_v<decltype(tensor::faceDerivatives<SideCfg>::Shape), 1> ==
           multisim::BasisDim<SideCfg> + 3;
-      for (std::size_t quantity = 0; quantity < ofSide.quantities.size(); ++quantity) {
-        state(0, quantity) = std::sin(1.0 + static_cast<double>(quantity + side));
-        for (std::size_t function = 0; std::cmp_less(function, one.size()); ++function) {
-          const auto value = static_cast<Real<SideCfg>>(one(function) * state(0, quantity));
-          for (std::size_t sim = 0; sim < SideCfg::NumSimulations; ++sim) {
-            if constexpr (OneTensor) {
-              multisim::multisimWrap<SideCfg>(view, sim, function, quantity, 0) = value;
-            } else {
-              multisim::multisimWrap<SideCfg>(view, sim, function, quantity) = value;
+      const auto write = [&](auto view) {
+        for (std::size_t sim = 0; sim < SideCfg::NumSimulations; ++sim) {
+          auto ofSim = multisim::simtensor<SideCfg>(view, sim);
+          for (std::size_t quantity = 0; quantity < ofSide.quantities.size(); ++quantity) {
+            for (std::size_t function = 0; std::cmp_less(function, one.size()); ++function) {
+              const auto value = static_cast<Real<SideCfg>>(one(function) * state(0, quantity));
+              if constexpr (OneTensor) {
+                ofSim(function, quantity, 0) = value;
+              } else if (ofSim.isInRange(function, quantity)) {
+                ofSim(function, quantity) = value;
+              }
+            }
+          }
+        }
+      };
+      using Traces = init::faceDerivatives<SideCfg>;
+      write(Traces::template view<0>::create(derivatives));
+      if constexpr (kernels::TransportsMoreThanState<SideCfg>) {
+        // what the cell transports beyond its state has an expansion of its own behind that of it
+        constexpr std::size_t Beyond = SideCfg::ConvergenceOrder;
+        write(Traces::template view<Beyond>::create(
+            derivatives + yateto::computeFamilySize<tensor::faceDerivatives<SideCfg>>(1, Beyond)));
+      }
+      if constexpr (kernels::TakesBackgroundOff<Cfg, SideCfg>) {
+        auto rest = init::faceTrace<SideCfg>::view::create(restTraceOf<SideCfg>(face));
+        rest.setZero();
+        for (std::size_t quantity = 0; quantity < ofSide.quantities.size(); ++quantity) {
+          for (std::size_t function = 0; std::cmp_less(function, one.size()); ++function) {
+            for (std::size_t sim = 0; sim < SideCfg::NumSimulations; ++sim) {
+              multisim::multisimWrap<SideCfg>(rest, sim, function, quantity) =
+                  static_cast<Real<SideCfg>>(one(function) *
+                                             std::cos(2.0 + static_cast<double>(quantity)));
             }
           }
         }
@@ -462,18 +594,18 @@ class FaultFaces {
     });
   }
 
-  /// What the side `side` of the face `face` wrote there, as a trace of its own configuration, in
-  /// its own parametrisation: at the time `time`, or integrated over the step as the friction law
-  /// integrates.
+  /// What the side `side` of the face `face` wrote there beyond its background stress, as a trace
+  /// of its own configuration, in its own parametrisation: at the time `time`, or integrated over
+  /// the step as the friction law integrates.
   Matrix traceAt(std::size_t face, std::size_t side, double time, std::size_t sim) {
-    return dispatchConfig(configOf(face, side), [&](auto sideCfg) {
+    return dispatchConfig(configOf(face, side), [&](auto sideCfg) -> Matrix {
       using SideCfg = decltype(sideCfg);
       alignas(Alignment) FaceTraceT<SideCfg> trace{};
       kernels::Time<SideCfg> timeKernel;
       timeKernel.evaluateTrace(kernels::timeBasis<SideCfg>().point(time, Timestep),
                                static_cast<const Real<SideCfg>*>(derivativesOf(face, side)),
                                trace.data());
-      return traceOf<SideCfg>(trace.data(), sim);
+      return traceOf<SideCfg>(trace.data(), sim) - background(face, side, sim);
     });
   }
   Matrix integrated(std::size_t face, std::size_t side, std::size_t sim) {
@@ -566,6 +698,12 @@ class FaultFaces {
                      : layer().template var<DynamicRupture::TimeDerivativeMinus>()[face];
   }
 
+  /// The background trace of the side in the other configuration, `SideCfg`, of the face `face`.
+  template <typename SideCfg>
+  Real<SideCfg>* restTraceOf(std::size_t face) {
+    return sides_.layer(0).template var<FaultSides::RestTrace>(SideCfg())[face];
+  }
+
   Real<Cfg>* imposedState(std::size_t face, std::size_t side) {
     return side == 0 ? layer().template var<DynamicRupture::ImposedStatePlus>(Cfg())[face]
                      : layer().template var<DynamicRupture::ImposedStateMinus>(Cfg())[face];
@@ -597,7 +735,7 @@ inline void checkEqual(const Matrix& values, const Matrix& expected, double tole
   const double scale = std::max(1.0, expected.cwiseAbs().maxCoeff());
   for (Eigen::Index quantity = 0; quantity < values.cols(); ++quantity) {
     CAPTURE(quantity);
-    CHECK((values.col(quantity) - expected.col(quantity)).cwiseAbs().maxCoeff() <
+    CHECK((values.col(quantity) - expected.col(quantity)).cwiseAbs().maxCoeff() <=
           tolerance * scale);
   }
 }
@@ -690,6 +828,8 @@ TEST_CASE_TEMPLATE_DEFINE("A side in another configuration applies what the fric
     FaultFaces<Cfg> faces(other);
     kernels::FaultConfigBoundary<Cfg> boundary(faces.layer(), faces.sides());
     boundary.setStep(timePoints<Cfg>(), timeWeights<Cfg>(), Timestep);
+    const auto weights = timeWeights<Cfg>();
+    const double duration = std::accumulate(weights.begin(), weights.end(), 0.0);
     for (std::size_t face = 0; face < 2; ++face) {
       // the side in the other configuration
       const std::size_t side = face;
@@ -707,12 +847,14 @@ TEST_CASE_TEMPLATE_DEFINE("A side in another configuration applies what the fric
           return sideFunctions * trace * ofSide.intoFault.transpose();
         };
 
-        // the states as a whole, also of a velocity that is given as the change of it
+        // the states as a whole, also of a velocity that is given as the change of it, and that of
+        // the side less its background
         Matrix ofFriction = faces.imposed(face, side, sim);
         if (ofFace.velocityAsChange) {
           ofFriction = withVelocityOf(ofFriction, faces.read(face, side, sim), ofFace.quantities);
         }
-        Matrix ofLift = faces.applied(face, sim);
+        Matrix ofLift =
+            faces.applied(face, sim) - atSide(duration * faces.background(face, side, sim));
         if (ofSide.velocityAsChange) {
           ofLift = withVelocityOf(ofLift, atSide(trace), ofSide.quantities);
         }
@@ -843,6 +985,7 @@ TEST_CASE_TEMPLATE_DEFINE("The outputs read a side of a fault in another configu
         Time,
         Timestep,
         faces.layer().template var<DynamicRupture::TimeDerivativePlus>()[0],
+        faces.dataOf(0, 0),
         converted.data());
     for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
       checkEqual(
@@ -856,14 +999,23 @@ TEST_CASE_TEMPLATE_DEFINE("The outputs read a side of a fault in another configu
       std::uniform_real_distribution<double> uniform(-1.0, 1.0);
       alignas(Alignment) std::array<Real<SideCfg>, tensor::Q<SideCfg>::size()> dofs{};
       std::ranges::generate(dofs, [&] { return static_cast<Real<SideCfg>>(uniform(generator)); });
+      alignas(Alignment) std::array<Real<SideCfg>, tensor::I<SideCfg>::size()> transported{};
+      if constexpr (kernels::TransportsMoreThanState<SideCfg>) {
+        DynamicRupture::SideLocalData<SideCfg> localData{};
+        fillLocalData<SideCfg>(localData);
+        kernels::Time<SideCfg>::stateToTransport(dofs.data(), localData, transported.data());
+      } else {
+        std::ranges::copy(dofs, transported.begin());
+      }
       for (std::size_t cellSide = 0; cellSide < Cell::NumFaces; ++cellSide) {
         CAPTURE(cellSide);
         alignas(Alignment) FaceTraceT<SideCfg> trace{};
-        writeFaceTrace<SideCfg>(dofs.data(), cellSide, trace.data());
-        kernels::faultTraceOfDofs<Cfg>(other, cellSide, dofs.data(), converted.data());
+        writeFaceTrace<SideCfg>(transported.data(), cellSide, trace.data());
+        kernels::faultTraceOfDofs<Cfg>(
+            other, cellSide, dofs.data(), faces.dataOf(0, 0), converted.data());
         for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
           checkEqual(traceOf<Cfg>(converted.data(), sim),
-                     inFace(traceOf<SideCfg>(trace.data(), sim)),
+                     inFace(traceOf<SideCfg>(trace.data(), sim) - faces.background(0, 0, sim)),
                      tolerance);
         }
       }
@@ -872,6 +1024,38 @@ TEST_CASE_TEMPLATE_DEFINE("The outputs read a side of a fault in another configu
 }
 
 TEST_CASE_TEMPLATE_APPLY(FaultConfigBoundaryOutputs, DynamicRuptureConfigs);
+
+// The friction law of a face is evaluated on the ranks of both sides. A side in another
+// configuration whose cell is on another rank is read there as on its own, but takes nothing.
+TEST_CASE_TEMPLATE_DEFINE("A side of a fault on another rank takes no state" *
+                              doctest::test_suite("dr"),
+                          Cfg,
+                          FaultConfigBoundaryRanks) {
+  using namespace faultconfigboundary;
+  forEachOther<Cfg>([&](ConfigId other) {
+    FaultFaces<Cfg> faces(other);
+    kernels::FaultConfigBoundary<Cfg> boundary(faces.layer(), faces.sides());
+    boundary.setStep(timePoints<Cfg>(), timeWeights<Cfg>(), Timestep);
+    for (std::size_t face = 0; face < 2; ++face) {
+      const std::size_t side = face;
+      CAPTURE(side);
+      boundary.interpolate(face);
+      const Matrix read = faces.read(face, side, 0);
+      faces.imposeRandom(face, side);
+      boundary.impose(face);
+      const Matrix applied = faces.applied(face, 0);
+
+      faces.moveToAnotherRank(face);
+      boundary.interpolate(face);
+      checkEqual(faces.read(face, side, 0), read, 0);
+      faces.imposeRandom(face, side);
+      boundary.impose(face);
+      checkEqual(faces.applied(face, 0), applied, 0);
+    }
+  });
+}
+
+TEST_CASE_TEMPLATE_APPLY(FaultConfigBoundaryRanks, DynamicRuptureConfigs);
 
 } // namespace seissol::unit_test
 

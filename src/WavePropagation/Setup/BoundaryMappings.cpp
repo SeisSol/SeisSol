@@ -39,7 +39,9 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <utils/logger.h>
 #include <vector>
@@ -104,15 +106,15 @@ std::vector<std::vector<FusedCondition>>
   return conditions;
 }
 
-/// The rotation of the quantities of a cell of the configuration `Cfg` into the coordinates of the
-/// face `transform`, a plane one (`matTinv`), and back (`matT`).
+/// The rotation of the quantities of a cell of the configuration `Cfg` into the coordinates of a
+/// face (`matTinv`), whose normal and tangents are `basis` (geometry::FaceTransform::
+/// faceAlignedBasis), and back (`matT`).
 template <typename Cfg>
-void setRotation(const seissol::geometry::FaceTransform& transform,
+void setRotation(const std::array<geometry::FaceTransform::VectorT, Cell::Dim>& basis,
                  Real<Cfg>* matTData,
                  Real<Cfg>* matTinvData) {
   auto matT = init::T<Cfg>::view::create(matTData);
   auto matTinv = init::Tinv<Cfg>::view::create(matTinvData);
-  const auto basis = transform.faceAlignedBasis();
   seissol::model::getFaceRotationMatrix<Cfg>(
       basis[0].normalized(), basis[1].normalized(), basis[2].normalized(), matT, matTinv);
 }
@@ -125,7 +127,7 @@ void setGravityFace(const seissol::geometry::FaceTransform& transform,
     ExteriorFace<Cfg>::setSurface(transform, data);
     ExteriorFace<Cfg>::set(transform, ExteriorFace<Cfg>::gravity(), data.exterior);
   } else {
-    setRotation<Cfg>(transform, data.dataT, data.dataTinv);
+    setRotation<Cfg>(transform.faceAlignedBasis(), data.dataT, data.dataTinv);
   }
 }
 
@@ -209,19 +211,44 @@ void setDirichletFace(const seissol::geometry::FaceTransform& transform,
     std::copy_n(globalMapData, tensor::dirichletMap<Cfg>::size(), data.dirichletMap);
     std::copy_n(globalConstantData, tensor::dirichletOffset<Cfg>::size(), data.dirichletOffset);
   } else {
-    alignas(Alignment) real matTData[tensor::T<Cfg>::size()]{};
-    alignas(Alignment) real matTinvData[tensor::Tinv<Cfg>::size()]{};
-    setRotation<Cfg>(transform, matTData, matTinvData);
-    runtime::kernel::rotateBoundaryCondition rotateKrnl;
-    rotateKrnl.dirichletMapGlobal = runtime::init::dirichletMapGlobal::view(Variant, globalMapData);
-    rotateKrnl.dirichletOffsetGlobal =
-        runtime::init::dirichletOffsetGlobal::view(Variant, globalConstantData);
-    rotateKrnl.dirichletMap = runtime::init::dirichletMap::view(Variant, data.dirichletMap);
-    rotateKrnl.dirichletOffset =
-        runtime::init::dirichletOffset::view(Variant, data.dirichletOffset);
-    rotateKrnl.T = runtime::init::T::view(Variant, matTData);
-    rotateKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
-    rotateKrnl.execute(Variant);
+    // the condition in the coordinates of the face, whose basis is `basis`
+    const auto rotate = [&](const auto& basis, real* map, real* offset) {
+      alignas(Alignment) real matTData[tensor::T<Cfg>::size()]{};
+      alignas(Alignment) real matTinvData[tensor::Tinv<Cfg>::size()]{};
+      setRotation<Cfg>(basis, matTData, matTinvData);
+      runtime::kernel::rotateBoundaryCondition rotateKrnl;
+      rotateKrnl.dirichletMapGlobal =
+          runtime::init::dirichletMapGlobal::view(Variant, globalMapData);
+      rotateKrnl.dirichletOffsetGlobal =
+          runtime::init::dirichletOffsetGlobal::view(Variant, globalConstantData);
+      rotateKrnl.dirichletMap = runtime::init::dirichletMap::view(Variant, map);
+      rotateKrnl.dirichletOffset = runtime::init::dirichletOffset::view(Variant, offset);
+      rotateKrnl.T = runtime::init::T::view(Variant, matTData);
+      rotateKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
+      rotateKrnl.execute(Variant);
+    };
+    rotate(transform.faceAlignedBasis(), data.dirichletMap, data.dirichletOffset);
+
+    // A damaged cell that may be curved takes the condition as one for all points of the face
+    // (model::FaceMirror). In the global coordinates it is one only if it does not turn along the
+    // face, as a rigid wall does not, or if the face is plane.
+    if constexpr (CurvedParameters<Cfg>) {
+      constexpr double Tolerance = 1e2 * std::numeric_limits<real>::epsilon();
+      for (std::size_t node = 0; node < FluxFaceNodes<Cfg>; ++node) {
+        alignas(Alignment) real map[tensor::dirichletMap<Cfg>::size()]{};
+        alignas(Alignment) real offset[tensor::dirichletOffset<Cfg>::size()]{};
+        rotate(transform.faceAlignedBasis(CurvedCell<Cfg>::facePoint(node)), map, offset);
+        for (std::size_t i = 0; i < tensor::dirichletMap<Cfg>::size(); ++i) {
+          if (std::abs(map[i] - data.dirichletMap[i]) > Tolerance) {
+            logError() << "The Dirichlet condition at the curved face around" << faceBarycenter[0]
+                       << faceBarycenter[1] << faceBarycenter[2]
+                       << "is stated in the global coordinates, and so differs from point to point "
+                          "of the face in the coordinates of the face. A damaged cell needs one "
+                          "that is stated in these (frame: 1).";
+          }
+        }
+      }
+    }
   }
 }
 

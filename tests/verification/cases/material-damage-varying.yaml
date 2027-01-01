@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The damaged solid of material-damage-prestrain-30.yaml with its moduli lambda0, mu0
+# and gammaR times f(x) = 1 + sin(2 pi x / 100) / 4, and its pre-strain divided by
+# f(x). The stress of the solid branch is of degree one in the strain and in the
+# moduli, so the pre-strain has the stress of the uniform solid at every point, and
+# the solid is in equilibrium; its tangent, f(x) times the uniform one, varies by up
+# to a quarter inside a cell of 100 / 6 along x. A material that varies inside a
+# cell is what a companion of MATERIAL_NODAL samples at the nodes of its steps; one
+# material per cell, the mean of the cell, breaks the equilibrium. (ImpalaJIT reads
+# no exponents, so the numbers are written out.)
+!Switch
+[rho, xi0, Cd]: !ConstantMap
+  map:
+    rho: 2760.0
+    xi0: 0.75
+    Cd: 0.0
+[lambda0, mu0, gammaR, eps_xx0, eps_yy0, eps_zz0, eps_xy0, eps_yz0, eps_xz0]: !FunctionMap
+  map:
+    lambda0: return 32000000000.0 * (1.0 + 0.25 * sin(0.06283185307179587 * x));
+    mu0: return 32000000000.0 * (1.0 + 0.25 * sin(0.06283185307179587 * x));
+    gammaR: return 37000000000.0 * (1.0 + 0.25 * sin(0.06283185307179587 * x));
+    eps_xx0: return 0.0007500000000000001 / (1.0 + 0.25 * sin(0.06283185307179587 * x));
+    eps_yy0: return 0.00024999999999999995 / (1.0 + 0.25 * sin(0.06283185307179587 * x));
+    eps_zz0: return 0.0;
+    eps_xy0: return 0.0004330127018922193 / (1.0 + 0.25 * sin(0.06283185307179587 * x));
+    eps_yz0: return 0.0;
+    eps_xz0: return 0.0;

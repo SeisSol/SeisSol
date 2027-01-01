@@ -15,6 +15,7 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
+#include "Core/Kernels/OperandOf.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/Data.h"
@@ -24,7 +25,9 @@
 #include <cstdint>
 
 // The data of the cells of the wave propagation, and of their faces, in the storages of the cells
-// and of the boundary faces (see WavePropagation/Solver/Storage.h, BoundaryStorage.h).
+// and of the boundary faces (see WavePropagation/Solver/Storage.h, BoundaryStorage.h). A record
+// says itself where it holds the operands of the generated kernels (`at`, see kernels::OperandOf),
+// for the solvers (kernels::bindOperands) as well as for the batches of the devices.
 namespace seissol {
 
 namespace cell_data {
@@ -183,7 +186,112 @@ struct alignas(Alignment) LocalIntegrationData {
       Real<Cfg> jacobian[zeroGuard(Curvilinear<Cfg> ? OperatorPointCount<Cfg> : 0)]{};
 
   // solver-specific data
-  seissol::kernels::SolverOf<Cfg>::LocalData specific;
+  using SolverData = seissol::kernels::SolverOf<Cfg>::LocalData;
+  SolverData specific;
+
+  // Where the operands of the kernels are: what a face has comes by the face, which the kernels for
+  // all faces of a cell have as an index of the operand.
+
+  template <template <typename> class... TensorT>
+  using Is = kernels::OperandOf<Cfg, TensorT...>;
+
+  [[nodiscard]] const auto& at(Is<tensor::star> /*operand*/, std::size_t dim) const
+    requires(!FactoredStar<Cfg>)
+  {
+    return starMatrices[dim];
+  }
+  [[nodiscard]] const auto& at(Is<tensor::referenceGradients> /*operand*/, std::size_t dim) const
+    requires FactoredStar<Cfg>
+  {
+    return referenceGradients[dim];
+  }
+  // one set for the whole cell; one entry per coefficient
+  [[nodiscard]] const Real<Cfg>* at(Is<tensor::materialCoefficients> /*operand*/) const
+    requires(FactoredStar<Cfg> && !NodalMaterial<Cfg>)
+  {
+    return materialCoefficients[0];
+  }
+  [[nodiscard]] const auto& at(Is<tensor::nodalCoefficients> /*operand*/,
+                               std::size_t coefficient) const
+    requires NodalMaterial<Cfg>
+  {
+    return materialCoefficients[coefficient];
+  }
+  [[nodiscard]] const auto& at(Is<tensor::sourceCoefficients> /*operand*/,
+                               std::size_t coefficient) const
+    requires NodalSource<Cfg>
+  {
+    return sourceCoefficients[coefficient];
+  }
+  [[nodiscard]] const auto& at(Is<tensor::sourceDeviation> /*operand*/,
+                               std::size_t coefficient) const
+    requires NodalSourceDeviation<Cfg>
+  {
+    return sourceDeviation[coefficient];
+  }
+
+  // what the corrector of a face applies to the jump of the two traces of the face, in whichever of
+  // the three shapes the cell carries it: the rotation of the face together with the scalars at its
+  // points; the normal and the matrix at its points; or the matrix with the rotation folded in,
+  // which where a condition folds its map into it is the operator of that one, whatever the shape
+  // of the others (of a flux that is nonlinear in the state, the part that is not: NonLinearCK)
+  [[nodiscard]] const auto&
+      at(Is<tensor::AplusT, tensor::faceAplusT, tensor::fluxConstant> /*operand*/,
+         std::size_t face) const {
+    return nApNm1[face];
+  }
+  [[nodiscard]] const auto& at(Is<tensor::T, tensor::faceT> /*operand*/, std::size_t face) const
+    requires NodalFlux<Cfg>
+  {
+    return faceRotation[face];
+  }
+  [[nodiscard]] const auto&
+      at(Is<tensor::fluxCoefficients, tensor::faceFluxCoefficients> /*operand*/,
+         std::size_t face,
+         std::size_t coefficient) const
+    requires NodalFlux<Cfg>
+  {
+    return fluxCoefficients[face][coefficient];
+  }
+  [[nodiscard]] const auto& at(Is<tensor::faceNormal, tensor::faceNormals> /*operand*/,
+                               std::size_t face,
+                               std::size_t dim) const
+    requires InterfaceFlux<Cfg>
+  {
+    return faceNormal[face][dim];
+  }
+  [[nodiscard]] const auto& at(Is<tensor::interfaceFlux, tensor::faceInterfaceFlux> /*operand*/,
+                               std::size_t face) const
+    requires InterfaceFlux<Cfg>
+  {
+    return interfaceFlux[face];
+  }
+  [[nodiscard]] const auto& at(Is<tensor::interfaceSkin, tensor::faceInterfaceSkin> /*operand*/,
+                               std::size_t face) const
+    requires InterfaceSkin<Cfg>
+  {
+    return interfaceSkin[face];
+  }
+
+  [[nodiscard]] const auto& at(Is<tensor::weightScale> /*operand*/) const
+    requires Curvilinear<Cfg>
+  {
+    return weightScale;
+  }
+  [[nodiscard]] const auto& at(Is<tensor::jacobian> /*operand*/) const
+    requires Curvilinear<Cfg>
+  {
+    return jacobian;
+  }
+
+  // what the solver adds
+  template <typename OperandT, typename... IndexT>
+    requires requires(const SolverData& data, OperandT operand, IndexT... index) {
+      data.at(operand, index...);
+    }
+  [[nodiscard]] decltype(auto) at(OperandT operand, IndexT... index) const {
+    return specific.at(operand, index...);
+  }
 };
 
 /// What the correctors of the faces of a cell apply to the traces of its neighbors, set up and read
@@ -196,7 +304,29 @@ struct alignas(Alignment) NeighboringIntegrationData {
   Real<Cfg> nAmNm1[4][seissol::tensor::AminusT<Cfg>::size()]{};
 
   // solver-specific data
-  seissol::kernels::SolverOf<Cfg>::NeighborData specific;
+  using SolverData = seissol::kernels::SolverOf<Cfg>::NeighborData;
+  SolverData specific;
+
+  // (as the operator of the state outside of a face, or in the place of the one of the cell's own
+  // trace, see kernels::applyFaceCorrectors; for NonLinearCK, what it scales the jump of the
+  // compressional family with)
+  [[nodiscard]] const auto& at(kernels::OperandOf<Cfg,
+                                                  tensor::AminusT,
+                                                  tensor::AplusT,
+                                                  tensor::faceAplusT,
+                                                  tensor::fluxDissipation> /*operand*/,
+                               std::size_t face) const {
+    return nAmNm1[face];
+  }
+
+  // what the solver adds
+  template <typename OperandT, typename... IndexT>
+    requires requires(const SolverData& data, OperandT operand, IndexT... index) {
+      data.at(operand, index...);
+    }
+  [[nodiscard]] decltype(auto) at(OperandT operand, IndexT... index) const {
+    return specific.at(operand, index...);
+  }
 };
 
 /// What a face of a fault takes from the dynamic rupture, on the host or on the device: the state
@@ -228,6 +358,13 @@ struct ExteriorState {
       Real<Cfg> map[zeroGuard(cell_data::exteriorMapSize<Cfg>())]{};
   alignas(cell_data::interfaceAlignment<Cfg>())
       Real<Cfg> offset[zeroGuard(cell_data::exteriorOffsetSize<Cfg>())]{};
+
+  [[nodiscard]] const auto& at(kernels::OperandOf<Cfg, tensor::exteriorMap> /*operand*/) const {
+    return map;
+  }
+  [[nodiscard]] const auto& at(kernels::OperandOf<Cfg, tensor::exteriorOffset> /*operand*/) const {
+    return offset;
+  }
 };
 
 /// A face of the free surface with gravity: the rotation into the coordinates of the face and back,
@@ -246,6 +383,27 @@ struct GravitationalFreeSurfaceFace {
   alignas(cell_data::interfaceAlignment<Cfg>())
       Real<Cfg> surfaceStress[zeroGuard(cell_data::surfaceStressSize<Cfg>())]{};
   ExteriorState<Cfg> exterior;
+
+  template <template <typename> class... TensorT>
+  using Is = kernels::OperandOf<Cfg, TensorT...>;
+
+  [[nodiscard]] const auto& at(Is<tensor::T> /*operand*/) const { return dataT; }
+  [[nodiscard]] const auto& at(Is<tensor::Tinv> /*operand*/) const { return dataTinv; }
+  [[nodiscard]] const Real<Cfg>* at(Is<tensor::invImp> /*operand*/) const { return &fsgData[0]; }
+  [[nodiscard]] const Real<Cfg>* at(Is<tensor::rhoG> /*operand*/) const { return &fsgData[1]; }
+  [[nodiscard]] const Real<Cfg>* at(Is<tensor::rho> /*operand*/) const { return &fsgData[2]; }
+  [[nodiscard]] const auto& at(Is<tensor::surfaceNormal> /*operand*/) const {
+    return surfaceNormal;
+  }
+  [[nodiscard]] const auto& at(Is<tensor::surfaceStress> /*operand*/) const {
+    return surfaceStress;
+  }
+  [[nodiscard]] const auto& at(Is<tensor::exteriorMap> operand) const {
+    return exterior.at(operand);
+  }
+  [[nodiscard]] const auto& at(Is<tensor::exteriorOffset> operand) const {
+    return exterior.at(operand);
+  }
 };
 
 /// A face of a Dirichlet condition: the condition as an affine map of the state in the coordinates
@@ -257,6 +415,19 @@ struct DirichletFace {
   alignas(Alignment) Real<Cfg> dirichletOffset[seissol::tensor::dirichletOffset<Cfg>::size()]{};
   alignas(Alignment) Real<Cfg> dirichletMap[seissol::tensor::dirichletMap<Cfg>::size()]{};
   ExteriorState<Cfg> exterior;
+
+  template <template <typename> class... TensorT>
+  using Is = kernels::OperandOf<Cfg, TensorT...>;
+
+  [[nodiscard]] const auto& at(Is<tensor::dirichletOffset> /*operand*/) const {
+    return dirichletOffset;
+  }
+  [[nodiscard]] const auto& at(Is<tensor::exteriorMap> operand) const {
+    return exterior.at(operand);
+  }
+  [[nodiscard]] const auto& at(Is<tensor::exteriorOffset> operand) const {
+    return exterior.at(operand);
+  }
 };
 
 /// A face of the analytical boundary: the nodes of the face in global coordinates, at which the

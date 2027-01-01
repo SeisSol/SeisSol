@@ -13,6 +13,7 @@
 
 #include "Core/Common/Real.h"
 #include "Features/SourceTerm/Typedefs.h"
+#include "WavePropagation/Physics/Datastructures.h"
 
 namespace seissol::sourceterm {
 /** The local moment tensor shall be transformed into the global coordinate system.
@@ -42,6 +43,15 @@ void transformMomentTensor(const double localMomentTensor[3][3],
                            double dip,
                            double rake,
                            Real<Cfg>* forceComponents);
+
+/**
+ * Turns the rates at which a source raises the stress, as by its moment, into the rates of what the
+ * cell keeps, in place: `rates` has one for every quantity of the configuration `Cfg`. That is the
+ * stress for all materials but the damaged solid, which keeps its strain: there, a moment is the
+ * strain that goes with it in the undamaged `material`, whatever its damage is by then.
+ */
+template <typename Cfg>
+void stressToQuantities(const model::MaterialOf<Cfg>& material, Real<Cfg>* rates);
 } // namespace seissol::sourceterm
 
 #endif // SEISSOL_SRC_FEATURES_SOURCETERM_PHYSICS_POINTSOURCE_H_

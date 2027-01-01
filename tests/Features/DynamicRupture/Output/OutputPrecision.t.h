@@ -18,6 +18,7 @@
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
 #include "WavePropagation/Output/ReferenceSum.h"
+#include "WavePropagation/Physics/Quantities.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 
 #include <cmath>
@@ -29,16 +30,17 @@ namespace seissol::unit_test {
 // The fault output computes in double precision in every configuration, from what the solver stores
 // in the precision of the configuration: the slip rate is the difference of two tractions.
 
-TEST_CASE_TEMPLATE_DEFINE("The unknowns at an output point of a fault are in double precision" *
+TEST_CASE_TEMPLATE_DEFINE("What a cell transports at an output point is in double precision" *
                               doctest::test_suite("kernel"),
                           Cfg,
                           FaultPointPrecision) {
   constexpr auto Variant = configIdOf<Cfg>();
+  constexpr std::size_t Transported = model::totalExtent(model::MaterialOf<Cfg>::TransportGroups);
 
   // NOLINTNEXTLINE(bugprone-random-generator-seed)
   std::mt19937 generator(20261223);
-  alignas(Alignment) Real<Cfg> dofs[tensor::Q<Cfg>::size()]{};
-  auto dofsView = init::Q<Cfg>::view::create(dofs);
+  alignas(Alignment) Real<Cfg> dofs[tensor::I<Cfg>::size()]{};
+  auto dofsView = init::I<Cfg>::view::create(dofs);
   fillRandom(dofsView, generator);
 
   // the frame of a face in general position
@@ -51,25 +53,27 @@ TEST_CASE_TEMPLATE_DEFINE("The unknowns at an output point of a fault are in dou
   const CoordinateT tangent2{-cos1 * sin2, -sin1 * sin2, cos2};
   alignas(Alignment) double rotation[tensor::rotateToFace<Cfg>::size()]{};
   auto rotationView = init::rotateToFace<Cfg>::view::create(rotation);
-  model::getInverseFaceRotationMatrix<Cfg>(normal, tangent1, tangent2, rotationView);
+  model::detail::writeRotationBlocks<true>(
+      model::MaterialOf<Cfg>::TransportGroups, normal, tangent1, tangent2, rotationView);
 
   const basis_function::SampledBasisFunctions<double> basis(Cfg::ConvergenceOrder, 0.17, 0.0, 0.31);
 
-  alignas(Alignment) double values[tensor::QAtPoint<Cfg>::size()]{};
+  alignas(Alignment) double values[tensor::QAtFacePoint<Cfg>::size()]{};
   runtime::dynamicRupture::kernel::evaluateFaceAlignedDOFSAtPoint krnl;
   krnl.rotateToFace = runtime::init::rotateToFace::view(Variant, rotation);
-  krnl.Q = runtime::init::Q::view(Variant, dofs);
+  krnl.I = runtime::init::I::view(Variant, dofs);
   krnl.basisFunctionsAtPoint =
       runtime::init::basisFunctionsAtPoint::view(Variant, basis.data().data());
-  krnl.QAtPoint = runtime::init::QAtPoint::view(Variant, values);
+  krnl.QAtFacePoint = runtime::init::QAtFacePoint::view(Variant, values);
   krnl.execute(Variant);
-  auto valuesView = init::QAtPoint<Cfg>::view::create(values);
+  auto valuesView = init::QAtFacePoint<Cfg>::view::create(values);
 
   for (std::size_t sim = 0; sim < Cfg::NumSimulations; ++sim) {
     CAPTURE(sim);
     const auto q = multisim::simtensor<Cfg>(dofsView, sim);
     const auto qAtPoint = multisim::simtensor<Cfg>(valuesView, sim);
-    for (std::size_t i = 0; i < q.shape(1); ++i) {
+    // (not the memory variables that a solver may have among the quantities: a fault reads none)
+    for (std::size_t i = 0; i < Transported; ++i) {
       CAPTURE(i);
       ReferenceSum value;
       for (std::size_t j = 0; j < q.shape(1); ++j) {

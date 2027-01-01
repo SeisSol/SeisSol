@@ -32,13 +32,14 @@ class Neighbor : public NeighborKernel<Cfg> {
 
   void setGlobalData(const CompoundGlobalData<Cfg>& global) override;
 
-  void computeNeighborsIntegral(
-      LTS::Ref<Cfg>& data,
-      const std::array<const real*, Cell::NumFaces>& neighborTraces,
-      const std::array<const real*, Cell::NumFaces>* coupledTraces) override;
+  void computeNeighborsIntegral(LTS::Ref<Cfg>& data,
+                                const std::array<const real*, Cell::NumFaces>& neighborTraces,
+                                const std::array<const real*, Cell::NumFaces>* coupledTraces,
+                                double timeStepWidth) override;
 
   void computeBatchedNeighborsIntegral(recording::ConditionalTable& table,
-                                       seissol::parallel::runtime::StreamRuntime& runtime) override;
+                                       seissol::parallel::runtime::StreamRuntime& runtime,
+                                       double timeStepWidth) override;
 
   [[nodiscard]] std::pair<PerformanceEstimate, PerformanceEstimate>
       metrics(const CellLocalInformation& cellInformation,

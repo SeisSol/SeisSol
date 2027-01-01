@@ -9,6 +9,7 @@
 
 #include "Core/Common/Real.h"
 #include "Core/Kernels/Common.h"
+#include "Core/Kernels/OperandOf.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
 
@@ -39,6 +40,15 @@ struct STPLocalData {
   /// The time step that `Zinv` holds for, that of the time cluster of the cell; for any other, the
   /// predictor computes the inverses anew. In double, as the two get compared closely.
   double typicalTimeStepWidth{};
+
+  // the source term of the medium, for the volume term of the corrector
+  [[nodiscard]] const auto& at(OperandOf<Cfg, tensor::ET> /*operand*/) const {
+    return sourceMatrix;
+  }
+  // the stiff source rows, for the kernels of the device, which scale them by the timestep
+  [[nodiscard]] const Real<Cfg>* at(OperandOf<Cfg, tensor::Gt> /*operand*/, std::size_t row) const {
+    return &G[row];
+  }
 };
 
 } // namespace seissol::kernels::solver::stp

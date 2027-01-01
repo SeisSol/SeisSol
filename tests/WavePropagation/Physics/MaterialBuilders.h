@@ -203,6 +203,23 @@ MaterialT configuredMaterial(std::mt19937& rng, bool withoutShear = false) {
     material.bulkFluid = 2.5e9;
     material.rhoFluid = 1040.0;
     material.viscosity = 1.0e-3 * unit(rng);
+  } else if constexpr (std::is_same_v<seissol::model::DamageMaterial, MaterialT>) {
+    // pre-strained by up to 2e-4 in every component
+    material.rho = 2500.0 * unit(rng);
+    material.lambda0 = 2e10 * unit(rng);
+    material.mu0 = 3e10 * unit(rng);
+    material.gammaR = 3e10 * unit(rng);
+    material.xi0 = -unit(rng);
+    double sign = 2e-4;
+    for (double MaterialT::* const strain : {&MaterialT::epsInitXX,
+                                             &MaterialT::epsInitYY,
+                                             &MaterialT::epsInitZZ,
+                                             &MaterialT::epsInitXY,
+                                             &MaterialT::epsInitYZ,
+                                             &MaterialT::epsInitXZ}) {
+      material.*strain = sign * unit(rng);
+      sign = -sign;
+    }
   } else {
     material.rho = 2500.0 * unit(rng);
     material.lambda = 2e10 * unit(rng);

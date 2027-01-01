@@ -166,8 +166,8 @@ as the device code generator (``DEVICE_CODEGEN=tensorforge``). A run with a face
 computed ends at its start, with a message that names the two configurations.
 
 Such a face solves its friction law in the configuration of one of its two sides: of the
-poroelastic one, else of the anisotropic one, else of the one of the higher order, else of the one
-in double precision. The points of the fault, the unknowns of the friction law, what it reads of the
+poroelastic one, else of the anisotropic one, else of the one that is not damaged (see
+:doc:`damage`), else of the one of the higher order, else of the one in double precision. The points of the fault, the unknowns of the friction law, what it reads of the
 fault file, and the fault output are those of that configuration. So a face with one poroelastic
 side needs the pore pressure with its initial stress (:code:`p`); a face without one has no pore
 pressure. Both sides take the same time step.

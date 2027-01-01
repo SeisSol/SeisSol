@@ -19,6 +19,8 @@
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Common/Typedefs.h"
+#include "Core/Kernels/Operands.h"
+#include "FaceTraces.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
@@ -27,7 +29,6 @@
 #include "WavePropagation/Physics/Datastructures.h"
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
@@ -50,11 +51,6 @@ struct Lifted {
   static constexpr std::size_t Basis = Tensor::Shape[multisim::BasisDim<Cfg>];
   static constexpr std::size_t Quantities = Tensor::Shape[multisim::BasisDim<Cfg> + 1];
 
-  template <typename KernelT>
-  static void bind(KernelT& krnl, Real<Cfg>* target) {
-    krnl.Q = target;
-  }
-
 #if defined(SEISSOL_KERNELS_LINEARCK) || defined(SEISSOL_KERNELS_STP)
   // (the volume kernel of the field, which a build of the anelastic solver alone does not have)
   template <typename LocalT>
@@ -72,18 +68,14 @@ struct Lifted<Cfg, true> {
   static constexpr std::size_t Basis = Tensor::Shape[multisim::BasisDim<Cfg>];
   static constexpr std::size_t Quantities = Tensor::Shape[multisim::BasisDim<Cfg> + 1];
 
-  template <typename KernelT>
-  static void bind(KernelT& krnl, Real<Cfg>* target) {
-    krnl.Qext = target;
-  }
-
   template <typename LocalT>
   static void addVolume(Real<Cfg>* timeIntegrated, Real<Cfg>* target, const LocalT& local) {
     kernel::volumeExt<Cfg> volume{};
     volume.bindGlobals(seissol::Pool<Cfg>::host());
-    volume.I = timeIntegrated;
-    volume.Qext = target;
-    kernels::bindStarOperands<Cfg>(volume, local);
+    kernels::bindOperands<Cfg>(volume,
+                               kernels::heldBy(local),
+                               kernels::operand<tensor::I>(timeIntegrated),
+                               kernels::operand<tensor::Qext>(target));
     volume.execute();
   }
 };
@@ -152,9 +144,10 @@ template <typename Cfg>
 void applyWeight(Real<Cfg>* buffer, Real<Cfg>* target, const LocalIntegrationData<Cfg>& local) {
   kernel::weightAdjust<Cfg> krnl{};
   krnl.bindGlobals(seissol::Pool<Cfg>::host());
-  Lifted<Cfg>::bind(krnl, target);
-  krnl.fluxBuffer = buffer;
-  kernels::bindWeightOperands(krnl, local);
+  kernels::bindOperands<Cfg>(krnl,
+                             liftTarget<Cfg>(target),
+                             kernels::operand<tensor::fluxBuffer>(buffer),
+                             kernels::heldBy(local));
   krnl.execute();
 }
 

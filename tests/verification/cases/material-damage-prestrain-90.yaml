@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# The damaged solid of Niu et al. (2025, JGR 130, e2025JB031378, Section 3.3)
+# pre-strained by a uniaxial extension of 1e-3 along the direction at 90 degrees
+# from x in the plane z = 0: its tangent is anisotropic, and a plane wave along x
+# travels with the speeds of its acoustic tensor (see damagewave.py). xi0 in the
+# sign of SeisSol: the paper writes -0.75. The damage does not grow (Cd = 0).
+!ConstantMap
+map:
+  rho: 2760.0
+  lambda0: 3.2e10
+  mu0: 3.2e10
+  gammaR: 3.7e10
+  xi0: 0.75
+  Cd: 0.0
+  eps_xx0: 0.0
+  eps_yy0: 0.001
+  eps_zz0: 0.0
+  eps_xy0: 0.0
+  eps_yz0: 0.0
+  eps_xz0: 0.0

@@ -184,9 +184,9 @@ TEST_CASE_TEMPLATE("Neighbor metrics all Regular" * doctest::test_suite("kernel"
   }
 }
 
-TEST_CASE_TEMPLATE("Neighbor metrics with DR faces" * doctest::test_suite("kernel"),
-                   Cfg,
-                   SEISSOL_CONFIG_TYPES) {
+TEST_CASE_TEMPLATE_DEFINE("Neighbor metrics with DR faces" * doctest::test_suite("kernel"),
+                          Cfg,
+                          NeighborMetricsDR) {
   const kernels::Neighbor<Cfg> neighbor;
 
   const std::array<CellDRMapping<Cfg>, Cell::NumFaces> drMapping{};
@@ -206,19 +206,21 @@ TEST_CASE_TEMPLATE("Neighbor metrics with DR faces" * doctest::test_suite("kerne
   SUBCASE("A fault face takes the corrector unless the fault subtracts the own trace") {
     const auto [metricReg, metricRegDR] =
         neighbor.metrics(uniformCell<Cfg>(FaceType::Regular), drMapping);
-    if constexpr (!FaultSubtractsOwnTrace<Cfg>) {
+    if constexpr (!FaultSubtractsOwnTrace<Cfg> && kernels::CorrectsFaultFaces<Cfg>) {
       // the corrector of a fault face takes off the normal flux of the cell's own trace
       // (appliesFaceCorrector)
       CHECK(metric.nonzeroFlop == metricReg.nonzeroFlop);
       CHECK(metric.hardwareFlop == metricReg.hardwareFlop);
     } else {
-      // where the fault takes that subtraction on itself (FaultSubtractsOwnTrace), a fault face
-      // has no corrector
+      // where the fault takes that subtraction on itself (FaultSubtractsOwnTrace), or supplies the
+      // whole flux of the face (a solver whose volume term is in the weak form, NonLinearCK), a
+      // fault face has no corrector
       CHECK(metric.nonzeroFlop < metricReg.nonzeroFlop);
       CHECK(metric.hardwareFlop < metricReg.hardwareFlop);
     }
   }
 }
+TEST_CASE_TEMPLATE_APPLY(NeighborMetricsDR, DynamicRuptureConfigs);
 
 // ---------------------------------------------------------------------------
 // Cross-kernel consistency

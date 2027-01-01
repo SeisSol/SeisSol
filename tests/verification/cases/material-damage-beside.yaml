@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# In group 1, the damaged solid of material-damage-varying.yaml, whose moduli and
+# pre-strain vary inside the cells so that its undamaged stress is uniform; in
+# group 2, a medium of its mean moduli, as the parameters that any other
+# configuration reads: a solid, a fluid of the same first parameter of Lame, or
+# the frame of a porous solid.
+!Any
+components:
+  - !GroupFilter
+    groups: 1
+    components: !Switch
+      [rho, xi0, Cd]: !ConstantMap
+        map:
+          rho: 2760.0
+          xi0: 0.75
+          Cd: 0.0
+      [lambda0, mu0, gammaR, eps_xx0, eps_yy0, eps_zz0, eps_xy0, eps_yz0, eps_xz0]: !FunctionMap
+        map:
+          lambda0: return 32000000000.0 * (1.0 + 0.25 * sin(0.06283185307179587 * x));
+          mu0: return 32000000000.0 * (1.0 + 0.25 * sin(0.06283185307179587 * x));
+          gammaR: return 37000000000.0 * (1.0 + 0.25 * sin(0.06283185307179587 * x));
+          eps_xx0: return 0.0007500000000000001 / (1.0 + 0.25 * sin(0.06283185307179587 * x));
+          eps_yy0: return 0.00024999999999999995 / (1.0 + 0.25 * sin(0.06283185307179587 * x));
+          eps_zz0: return 0.0;
+          eps_xy0: return 0.0004330127018922193 / (1.0 + 0.25 * sin(0.06283185307179587 * x));
+          eps_yz0: return 0.0;
+          eps_xz0: return 0.0;
+  - !GroupFilter
+    groups: 2
+    components: !ConstantMap
+      map:
+        rho:    2760.0
+        mu:     3.2e10
+        lambda: 3.2e10
+        Qp:     120.0
+        Qs:     60.0
+        c11: 9.6e+10
+        c12: 3.2e+10
+        c13: 3.2e+10
+        c14: 0
+        c15: 0
+        c16: 0
+        c22: 9.6e+10
+        c23: 3.2e+10
+        c24: 0
+        c25: 0
+        c26: 0
+        c33: 9.6e+10
+        c34: 0
+        c35: 0
+        c36: 0
+        c44: 3.2e+10
+        c45: 0
+        c46: 0
+        c55: 3.2e+10
+        c56: 0
+        c66: 3.2e+10
+        bulk_solid:   8.0e10
+        porosity:     0.1
+        permeability: 6.0e-13
+        tortuosity:   3.0
+        bulk_fluid:   2.5e9
+        rho_fluid:    1040.0
+        viscosity:    0.001

@@ -1092,14 +1092,19 @@ seissol_add_with_companions(
 # the time integrals of a neighbor change order and precision, within a medium
 # (two orders of the elastic one) and a family (elastic, viscoelastic and
 # anisotropic; acoustic and viscoacoustic), and between the families (a solid, a
-# fluid and a poroelastic solid): each of the media meets every other one, in
-# either set, and a solid meets a fluid with fused simulations in the latter. A
+# fluid, a poroelastic and a damaged solid): each of the media meets every other
+# one, in either set, and a solid meets a fluid with fused simulations in the
+# latter. Some more, between them, are of the set ci-cpu, for the damaged solid
+# in order 6. A
 # case runs in the configuration of the near half, in a build that holds both,
 # and only the suite of that configuration has it; the material file has a
 # medium for each half. Only a pair in double precision keeps a snapshot
 # reference: in another environment, a run that is partly single precision
 # deviates from its reference by more than the snapshot tolerance of double
 # precision allows.
+#
+# A pair with a damaged half starts from the state of inicondition-interaction.yaml:
+# no planar wave solves the equations of a damaged solid.
 # ---------------------------------------------------------------------------
 
 set(SEISSOL_INTERACTION_PAIRS
@@ -1120,6 +1125,19 @@ set(SEISSOL_INTERACTION_PAIRS
     viscoelastic-m3-o5-f32:acoustic-o4-f64:solid-fluid
     viscoelastic-m3-o5-f32:poroelastic-o5-f64:solid-poro
     poroelastic-o5-f64:viscoacoustic-m3-o4-f32:poro-fluid
+    damage-o4-f64:elastic-o6-f64:solid-solid
+    damage-o4-f64:anisotropic-o6-f64:solid-solid
+    damage-o4-f64:viscoelastic-m3-o5-f32:solid-solid
+    damage-o4-f64:acoustic-o4-f64:solid-fluid
+    damage-o4-f64:viscoacoustic-m3-o4-f32:solid-fluid
+    damage-o4-f64:poroelastic-o5-f64:solid-poro
+    elastic-o6-f64:damage-o4-f64:solid-uniform
+    acoustic-o4-f64:damage-o4-f64:fluid-solid
+    damage-o6-f64:elastic-o6-f64:solid-solid
+    damage-o6-f64:elastic-o4-f64:solid-solid
+    damage-o6-f64:acoustic-o6-f64:solid-fluid
+    elastic-o6-f64:damage-o6-f64:solid-uniform
+    damage-o6-f64:damage-o6-f32:solid-uniform
 
     elastic-o4-f64:acoustic-o4-f64:solid-fluid
     elastic-o4-f64:viscoelastic-m3-o4-f32:solid-solid
@@ -1136,9 +1154,25 @@ set(SEISSOL_INTERACTION_PAIRS
     viscoelastic-m3-o4-f32:acoustic-o4-f64:solid-fluid
     viscoelastic-m3-o4-f32:poroelastic-o3-f64:solid-poro
     poroelastic-o3-f64:viscoacoustic-m3-o4-f32:poro-fluid
+    damage-o4-f64:elastic-o4-f64:solid-solid
+    damage-o4-f64:anisotropic-o3-f64:solid-solid
+    damage-o4-f64:viscoelastic-m3-o4-f32:solid-solid
+    damage-o4-f64:poroelastic-o3-f64:solid-poro
+    elastic-o4-f64:damage-o4-f64:solid-uniform
     elastic-o4-f64-s4:acoustic-o4-f64-s4:solid-fluid
     CACHE STRING "The pairs of configurations that meet in the interaction cases, each \
 <near>:<far>:<media>, the media those of cases/material-interaction-<media>.yaml")
+
+# What an interaction case takes for its initial state, into the variable `result`.
+function(seissol_interaction_state near far result)
+  set(state "")
+  if ("${near}:${far}" MATCHES "damage-")
+    set(state FILES inicondition-interaction.yaml
+              SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+                  "IniCondition.filename='inicondition-interaction.yaml'")
+  endif()
+  set(${result} "${state}" PARENT_SCOPE)
+endfunction()
 
 # Whether a fault between two configurations sees all that its sides carry: whether it computes in
 # the one of the higher order (see dr::faultConfig), into the variable `result`.
@@ -1146,7 +1180,7 @@ function(seissol_fault_sees_all near far result)
   string(REGEX REPLACE ".*-o([0-9]+)-.*" "\\1" near_order ${near})
   string(REGEX REPLACE ".*-o([0-9]+)-.*" "\\1" far_order ${far})
   set(sees_all TRUE)
-  foreach (medium "^poroelastic" "^anisotropic" "^(visco)?elastic")
+  foreach (medium "^poroelastic" "^anisotropic" "^(visco)?elastic" "^damage")
     if (near MATCHES "${medium}" AND NOT far MATCHES "${medium}" AND near_order LESS far_order)
       set(sees_all FALSE)
     elseif (far MATCHES "${medium}" AND NOT near MATCHES "${medium}" AND far_order LESS near_order)
@@ -1168,9 +1202,10 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
     continue()
   endif()
   set(snapshot "")
-  if (near MATCHES "-f32" OR far MATCHES "-f32")
+  if ("${near}:${far}" MATCHES "-f32|damage-")
     set(snapshot NO_SNAPSHOT)
   endif()
+  seissol_interaction_state(${near} ${far} state)
   set(interaction
       MESH mat48
       PARAMETERS wave.par
@@ -1182,6 +1217,7 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   seissol_add_minitest(
       NAME interaction-${near}-${far}
       ${interaction}
+      ${state}
       ${snapshot}
       ACTIVITY "v1:1e-12"
       LABELS "smoke;interaction")
@@ -1202,7 +1238,8 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   elseif (media MATCHES "^(poro-fluid|fluid-poro)$")
     set(free poro-fluid)
   endif()
-  if (free)
+  # (a damaged solid states its condition with other names, see boundary-walls-damage.yaml)
+  if (free AND NOT "${near}:${far}" MATCHES "damage-")
     set(tolerance 1e-9)
     if (snapshot)
       set(tolerance 1e-4)
@@ -1233,6 +1270,7 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   seissol_add_minitest(
       NAME interaction-restart-${near}-${far}
       ${interaction}
+      ${state}
       RANKS ${ranks}
       RESTART 10
       ACTIVITY "v1:1e-12"
@@ -1260,6 +1298,7 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
     seissol_add_minitest(
         NAME interaction-fault-${near}-${far}
         ${interaction}
+        ${state}
         MESH matfault48
         SET ${SEISSOL_WELDED}
         FILES fault-welded.yaml
@@ -1267,7 +1306,15 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
         ACTIVITY "v1:1e-12"
         LABELS "smoke;interaction;dr")
     seissol_fault_sees_all(${near} ${far} sees_all)
-    if (sees_all OR media STREQUAL "solid-uniform")
+    if (media STREQUAL "solid-uniform")
+      set(sees_all TRUE)
+    endif()
+    # Between two damaged cells, a face damps with the bounds of the wave speeds of their damage, and
+    # a fault with the tangent of the stress at its points: the two agree without damage only.
+    if (near MATCHES "^damage-" AND far MATCHES "^damage-")
+      set(sees_all FALSE)
+    endif()
+    if (sees_all)
       set(tolerance ${SEISSOL_WELDED_ROUNDING})
       if (near MATCHES "-f32" OR far MATCHES "-f32")
         set(tolerance ${SEISSOL_WELDED_ROUNDING_SINGLE})
@@ -1319,7 +1366,8 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
   if (media MATCHES "^solid-(solid|uniform|poro)$")
     seissol_add_steady(${curved_pair} FAULT)
   endif()
-  # the exact solution of the ring is one of media without pores
+  # the exact solution of the ring is one of media without pores, a damaged solid in its elastic limit
+  # among them
   if (NOT media MATCHES "poro")
     set(curved_pair NAME ${near}-${far} MEDIA ${matched} FAR ${far}
                     REQUIRE configuration=${near} configurations=${far}
@@ -1329,6 +1377,7 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
       seissol_add_ring(${curved_pair} FAULT)
     endif()
   endif()
+  seissol_interaction_state(${near} ${far} state)
   set(tolerance 1e-9)
   if (near MATCHES "-f32" OR far MATCHES "-f32")
     set(tolerance 1e-4)
@@ -1343,6 +1392,7 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
         REQUIRE configuration=${near} configurations=${far} configurations=${near}-${variant}
         SET "equations.Configuration='${near}-${variant}'" "equations.ConfigMap='2:${far}'"
             "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+        ${state}
         NO_SNAPSHOT
         ACTIVITY "v1:1e-12"
         LABELS "smoke;interaction")
@@ -1364,6 +1414,7 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
         SET "equations.Configuration='${near}-${variant}'"
             "equations.ConfigMap='2:${far}-${variant}'"
             "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+        ${state}
         NO_SNAPSHOT
         ACTIVITY "v1:1e-12"
         LABELS "smoke;interaction")
@@ -1631,7 +1682,7 @@ seissol_add_case_check(
     MESH walls162
     KIND exact
     CHECK steady
-    ARGS --impedance 1e7 --tolerance ${seepage_tolerance}
+    ARGS --speed 4000 --impedance 1e7 --tolerance ${seepage_tolerance}
     LABELS "exact;interaction")
 
 # ---------------------------------------------------------------------------
@@ -1647,10 +1698,18 @@ if (SEISSOL_CAP_MATERIALS MATCHES "acoustic")
   set(media fluid-fluid)
 elseif (SEISSOL_CAP_MATERIALS STREQUAL "poroelastic")
   set(media poro-open)
+elseif (SEISSOL_CAP_MATERIALS STREQUAL "damage")
+  # the pressure of the moving body strains two damaged solids differently, but there is one strain
+  # for both of them (inicondition-moving.yaml)
+  set(media solid-uniform)
 endif()
 seissol_add_steady(NAME ${media} MEDIA ${media} REQUIRE variant=curved)
-seissol_add_steady(NAME ${media} MEDIA ${media} DIRICHLET REQUIRE variant=curved)
-if (NOT media STREQUAL "poro-open")
+# (a Dirichlet condition holds a damaged solid or lets it go, but does not move it)
+seissol_add_steady(NAME ${media} MEDIA ${media} DIRICHLET
+                   REQUIRE variant=curved "equations!=damage")
+if (SEISSOL_CAP_MATERIALS STREQUAL "damage")
+  seissol_add_ring(NAME solid-solid MEDIA solid-solid REQUIRE variant=curved "order>=3")
+elseif (NOT SEISSOL_CAP_MATERIALS STREQUAL "poroelastic")
   seissol_add_ring(NAME ${media} MEDIA ${media} REQUIRE variant=curved "order>=3")
 endif()
 if (SEISSOL_CAP_MATERIALS STREQUAL "elastic")
@@ -1677,7 +1736,8 @@ endif()
 # On a curved face between two orders, each side integrates its flux at points of its own, so that
 # the momentum is kept up to the error of these rules only, of which the case takes a multiple. So
 # is that of a cell whose material varies inside it, since such a cell applies the inverse of its
-# mass matrix up to a weight.
+# mass matrix up to a weight, and that of damaged cells with different steps, each of which scales
+# the dissipation of a face with a bound of the wave speeds in its own step.
 # ---------------------------------------------------------------------------
 
 set(double "")
@@ -1783,9 +1843,10 @@ foreach (members all double)
     endforeach()
   endforeach()
 
-  # what turns has a velocity that is linear in space, which takes the order 3 in a curved cell
+  # what turns has a velocity that is linear in space, which takes the order 3 in a curved cell, and
+  # the order 5 for the strain of a damaged one (see seissol_add_steady)
   set(turning ${configs})
-  list(FILTER turning EXCLUDE REGEX "-o2-")
+  list(FILTER turning EXCLUDE REGEX "-o2-|damage-o[34]-")
   set(fault ${configs})
   list(FILTER fault EXCLUDE REGEX "acoustic")
   foreach (case moving-gts moving-lts moving-fault turning)
@@ -1836,7 +1897,7 @@ foreach (members all double)
           MESH ${preset}
           KIND exact
           CHECK steady
-          ARGS --impedance 1e7 --tolerance ${steady_tolerance}
+          ARGS --speed 4000 --impedance 1e7 --tolerance ${steady_tolerance}
           LABELS exact interaction patchwork)
     endforeach()
   endforeach()
@@ -1861,6 +1922,9 @@ foreach (members all double)
       set(preset periodic324-lts${bent})
       set(varying -varying)
       set(bound 1e-4)
+    elseif (members STREQUAL "double" AND configs MATCHES "damage")
+      # (the bounds of the wave speeds of a damaged cell are those of its own step)
+      set(bound 1e-6)
     endif()
     if (case MATCHES "mpi3$")
       list(APPEND options RANKS 3)
@@ -1914,6 +1978,11 @@ foreach (members all double)
       set(preset periodic324-lts${bent})
       set(varying -varying)
       set(bound 1e-4)
+    elseif (members STREQUAL "double" AND configs MATCHES "damage")
+      # (see patchwork-balance; the jumps are larger around the sources, and the more of the cells
+      # are damaged, the more of these faces there are: most in a build that has nothing else in
+      # double precision)
+      set(bound 2e-5)
     endif()
     if (case MATCHES "mpi3$")
       list(APPEND options RANKS 3)
@@ -1994,6 +2063,10 @@ foreach (members all double)
   set(bound 1e-10)
   if (members STREQUAL "all")
     set(bound 1e-4)
+  elseif (fault MATCHES "damage")
+    # (the traction of a damaged cell has an expansion in time of its own over a step, which meets
+    # that of the unknowns at its start up to the error of the expansion)
+    set(bound 1e-6)
   endif()
   list(LENGTH fault length)
   foreach (case "" -restart -bent-mpi3 -varying-mpi3)
@@ -2129,6 +2202,75 @@ seissol_add_with_companions(
     NO_SNAPSHOT
     ACTIVITY "v1:1e-12"
     LABELS smoke)
+
+# A plane of symmetry as a boundary: a box (half48) by itself, and with its mirror image behind that
+# plane (mirrored96), both from a state with this symmetry. The cells of the box and those of the
+# image compute at points that are images of each other, so that the box by itself does what it does
+# as one half of the whole, also where its cells are curved, and where the motion damages the solid.
+# Then the same with the other symmetry, in which the image has the opposite state. The first holds
+# the solid along the normal of the plane, and the second in the plane. (An anisotropic material of
+# the suite has neither symmetry.)
+set(symmetric_medium solid)
+set(symmetric_fluxes godunov)
+set(antisymmetric_fluxes godunov)
+set(symmetric_settings ACTIVITY "v1|v2:1e-2")
+set(antisymmetric_settings ACTIVITY "v1|v2:1e-2")
+if (SEISSOL_CAP_MATERIALS MATCHES "acoustic")
+  set(symmetric_medium fluid)
+elseif (SEISSOL_CAP_MATERIALS STREQUAL "poroelastic")
+  set(symmetric_medium poro)
+elseif (SEISSOL_CAP_MATERIALS STREQUAL "damage")
+  set(symmetric_medium damage)
+  # A damaged cell takes the flux of the run at its boundaries as well. (Rusanov's damps the jump of
+  # the strain in the plane of the face, too. The opposite image has that strain the other way
+  # round, but not the state behind the face, whose condition does not concern it.)
+  list(APPEND symmetric_fluxes rusanov)
+  # The damage, which starts at 0.1, grows; but it has only the first symmetry, so that the solid
+  # stays whole with the other.
+  set(symmetric_settings MATERIAL material-damage-rupture.yaml ACTIVITY "v1|v2:1e-2" "alpha:0.2")
+  list(APPEND antisymmetric_settings MATERIAL material-matched-solid-solid.yaml)
+endif()
+foreach (symmetry symmetric antisymmetric)
+  foreach (shape "" -bent)
+    set(variant "")
+    if (shape)
+      set(variant "variant=curved")
+    endif()
+    foreach (flux ${${symmetry}_fluxes})
+      set(suffix "${shape}")
+      if (flux STREQUAL "rusanov")
+        string(APPEND suffix -rusanov)
+      endif()
+      set(symmetric
+          PARAMETERS wave.par
+          ${${symmetry}_settings}
+          FILES inicondition-${symmetry}.yaml receiver-symmetric.dat
+          STEPS 20
+          SET "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+              "IniCondition.filename='inicondition-${symmetry}.yaml'"
+              "Output.RFileName='receiver-symmetric.dat'" "equations.numflux='${flux}'"
+          REQUIRE "equations!=anisotropic" ${variant}
+          NO_SNAPSHOT
+          LABELS smoke)
+      set(condition boundary-${symmetry}-${symmetric_medium}.yaml)
+      seissol_add_minitest(NAME ${symmetry}${suffix}-whole MESH mirrored96${shape} ${symmetric})
+      seissol_add_minitest(
+          NAME ${symmetry}${suffix}-half
+          MESH half48${shape}
+          ${symmetric}
+          SET "equations.BoundaryFileName='${condition}'"
+          FILES ${condition})
+      seissol_add_comparison(
+          NAME identity-${symmetry}${suffix}
+          REFERENCE ${symmetry}${suffix}-whole
+          CANDIDATE ${symmetry}${suffix}-half
+          TOLERANCE 1e-9
+          SINGLE_TOLERANCE 1e-4
+          SCALE vector
+          LABELS identity)
+    endforeach()
+  endforeach()
+endforeach()
 
 set(SEISSOL_GRAVITY
     PARAMETERS wave.par
@@ -2503,7 +2645,7 @@ foreach (run "" -restart -bent-mpi3)
       PARAMETERS rupture.par
       FILES fault-lsw${porous}.yaml inicondition-patchwork.yaml
       OUTPUT_POINTS 8
-      REQUIRE "equations=elastic|anisotropic|viscoelastic|poroelastic"
+      REQUIRE "equations=elastic|anisotropic|viscoelastic|poroelastic|damage"
       SET "DynamicRupture.ModelFileName='fault-lsw${porous}.yaml'"
           "DynamicRupture.OutputPointType=5"
           "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
@@ -2853,7 +2995,7 @@ seissol_add_case_check(
     MESH surface96-bent
     KIND exact
     CHECK steady
-    ARGS --impedance 1e7 --tolerance ${steady_tolerance}
+    ARGS --speed 4000 --impedance 1e7 --tolerance ${steady_tolerance}
     LABELS exact curved sponge)
 foreach (ranks 1 4)
   seissol_add_minitest(
@@ -3583,7 +3725,7 @@ foreach (law imposed:34 lsw:16 rs-fvw:103)
                       MESH ring432-fault-upright MATERIAL material-ring-slip.yaml
                       STEPS 768 TIMESTEP 6.103515625e-05
                       REQUIRE variant=curved "order>=3"
-                              "equations=elastic|anisotropic|viscoelastic"
+                              "equations=elastic|anisotropic|viscoelastic|damage"
                       FILES faultreceiver-ring.dat receiver-ring.dat
                       SET ${parameters} "DynamicRupture.XRef=0.0"
                           ${SEISSOL_FAULT1D_ELEMENTWISE} ${SEISSOL_FAULT1D_ELEMENTWISE_MASK}
@@ -3727,7 +3869,8 @@ foreach (pair ${SEISSOL_INTERACTION_PAIRS})
       REFERENCE ${name}
       CANDIDATE ${name}-mirror
       TOLERANCE ${tolerance}
-      SCALE column
+      # (the slip across the direction of the rupture is a ten thousandth of the one along it)
+      SCALE vector
       NEGATE ${SEISSOL_TURNED_COLUMNS}
       LABELS "identity;dr;interaction;mirror")
 endforeach()
@@ -4130,6 +4273,859 @@ seissol_add_minitest(
     NO_SNAPSHOT
     ACTIVITY "v1:1e-12"
     LABELS convergence)
+
+# The stress- and damage-induced anisotropy of Niu, Gabriel, Wolf, Ulrich,
+# Lyakhovsky and Igel (2025, JGR 130, e2025JB031378, Section 3.3): a damaged solid
+# (damage 0.5, which does not grow) pre-strained by a uniaxial extension along the
+# direction at the angle of each case from x in the plane z = 0, through which a
+# plane wave of small amplitude along x splits into the qP, qS and S waves of the
+# tangent of its stress there, of speeds that depend on that angle (see
+# seissol_add_damage_wave).
+foreach (angle 0 30 60 90)
+  seissol_add_damage_wave(
+      NAME damage-anisotropy-${angle}
+      MATERIAL material-damage-prestrain-${angle}.yaml
+      LABELS "smoke")
+endforeach()
+
+# The same wave through the solid of damage-anisotropy-30 with moduli that vary along x by up to a
+# quarter inside a cell, pre-stressed so that it is in equilibrium (material-damage-varying.yaml),
+# which scatters the wave: held against a column of the solid along x (damagewave.VaryingColumn).
+# Only where the material varies inside a cell (the companion of MATERIAL_NODAL, or one with curved
+# cells): with one material per cell, the pre-stress jumps from cell to cell and drives waves far
+# larger than the one of the case. The stiffer parts of the solid lower the time step of order 6 to
+# 60 us, below the 61 of the other cases, so this one takes 2048 steps of half of that to the same
+# time.
+seissol_add_damage_wave(
+    NAME damage-varying
+    MATERIAL material-damage-varying.yaml
+    STEPS 2048
+    TIMESTEP 3.0517578125e-05
+    REFERENCE column
+    REQUIRE "variant=nodal|curved"
+    LABELS "smoke")
+
+# The wave of damage-anisotropy-30 through the same box of curved cells (periodic324-bent, every
+# node moved by up to 3 of its 100, the faces of the box with them), in the companion whose cells
+# may be curved: their metric varies inside them, and their faces turn along them. Curved, the
+# cells are thinner where they are thinnest, which lowers the time step of order 6 to 51 us; so the
+# case takes steps of half the 61 of the other cases, over half of their time.
+seissol_add_damage_wave(
+    NAME damage-anisotropy-30-curved
+    MATERIAL material-damage-prestrain-30.yaml
+    MESH periodic324-bent
+    STEPS 1024
+    TIMESTEP 3.0517578125e-05
+    REQUIRE "variant=curved"
+    LABELS "smoke")
+
+# The waves of matched-* (see seissol_add_matched_waves) through the damaged solid in its elastic
+# limit, a damage of zero that does not grow, where the stress is linear in the strain, on both
+# sides of the plane; with another medium on one of them, they are among the interaction cases. A
+# damaged cell transports its stress in an expansion of its own, in Legendre polynomials over the
+# step (see docs/damage.rst), of which a cell with smaller steps takes its part.
+foreach (config damage-o4-f64 damage-o6-f64 damage-o6-f32)
+  seissol_add_matched_waves(NEAR ${config} FAR ${config} MEDIA solid-solid)
+endforeach()
+
+# The waves of point sources, a force and a moment in every cell, in the damaged solid in its elastic
+# limit and in the elastic one of its undamaged moduli. The damaged solid keeps its strain, which a
+# moment enters as the strain that goes with it there (see docs/damage.rst): so both have the same
+# velocities.
+if (SEISSOL_CAP_MATERIALS STREQUAL "damage")
+  set(sources
+      MESH periodic162
+      PARAMETERS wave.par
+      MATERIAL material-matched-solid-solid.yaml
+      STEPS 20
+      SET ${SEISSOL_ZERO_STATE}
+      SOURCES 1
+      NO_SNAPSHOT
+      ACTIVITY "v1|v2|v3:1e-12"
+      LABELS "smoke;source;damage")
+  seissol_add_with_companions(NAME source-damage-periodic162 ${sources})
+  string(REPLACE "damage" "elastic" config ${SEISSOL_VERIFICATION_CONFIG})
+  seissol_add_minitest(
+      NAME source-damage-periodic162-elastic
+      ${sources}
+      REQUIRE configurations=${config}
+      SET "equations.Configuration='${config}'")
+  seissol_add_comparison(
+      NAME identity-source-damage-periodic162-elastic
+      REFERENCE source-damage-periodic162
+      CANDIDATE source-damage-periodic162-elastic
+      TOLERANCE 1e-9
+      SINGLE_TOLERANCE 1e-4
+      SCALE vector
+      COLUMNS v1 v2 v3
+      LABELS "identity;source;damage")
+
+  # The same between faces that hold the solid or let it move freely, along their normal and in their
+  # plane (boundary-walls-*.yaml): a damaged cell folds the mirror image of its own state, which a
+  # Dirichlet condition states there, into the matrices of the face; an elastic cell applies the
+  # condition itself. (Curved cells of the two media differ by the error of their schemes.)
+  set(walls
+      MESH mat48-dirichlet
+      PARAMETERS wave.par
+      MATERIAL material-matched-solid-solid.yaml
+      STEPS 40
+      SET ${SEISSOL_ZERO_STATE}
+      SOURCES 12
+      NO_SNAPSHOT
+      ACTIVITY "v1|v2|v3:1e-12"
+      LABELS "smoke;source;damage")
+  seissol_add_minitest(
+      NAME walls-damage
+      ${walls}
+      SET "equations.BoundaryFileName='boundary-walls-damage.yaml'"
+      FILES boundary-walls-damage.yaml)
+  seissol_add_minitest(
+      NAME walls-damage-elastic
+      ${walls}
+      REQUIRE configurations=${config}
+      SET "equations.Configuration='${config}'"
+          "equations.BoundaryFileName='boundary-walls-solid.yaml'"
+      FILES boundary-walls-solid.yaml)
+  seissol_add_comparison(
+      NAME identity-walls-damage-elastic
+      REFERENCE walls-damage
+      CANDIDATE walls-damage-elastic
+      TOLERANCE 1e-9
+      SINGLE_TOLERANCE 1e-4
+      SCALE vector
+      COLUMNS v1 v2 v3
+      LABELS "identity;source;damage")
+
+  # It takes no other condition, such as one that drives it.
+  seissol_add_minitest(
+      NAME reject-damage-dirichlet
+      MESH box48-dirichlet
+      PARAMETERS wave.par
+      MATERIAL material-matched-solid-solid.yaml
+      STEPS 2
+      SET ${SEISSOL_ZERO_STATE} "equations.BoundaryFileName='boundary-v1.yaml'"
+      FILES boundary-v1.yaml
+      EXPECT_FAILURE "belongs to a damaged cell, which can only be held or move freely"
+      LABELS "smoke;damage")
+  # Nor one stated in the global coordinates along a curved face, whose normal and tangents turn.
+  seissol_add_minitest(
+      NAME reject-damage-dirichlet-bent
+      MESH mat48-dirichlet-bent
+      PARAMETERS wave.par
+      MATERIAL material-matched-solid-solid.yaml
+      STEPS 2
+      SET ${SEISSOL_ZERO_STATE} "equations.BoundaryFileName='boundary-free-global.yaml'"
+      FILES boundary-free-global.yaml
+      REQUIRE variant=curved
+      EXPECT_FAILURE "is stated in the global coordinates, and so differs from point to point"
+      LABELS "smoke;damage;curved")
+endif()
+
+# Riemann problems of the damaged solid of damage-anisotropy-30 along x, with a
+# jump of the strain as large as the pre-strain, whose waves are shocks and
+# rarefactions of the nonlinear flux, with the Godunov flux of the nonlinear
+# solver and with Rusanov's (see seissol_add_damage_riemann): there is no exact
+# solution of them, so the reference is one of finite volumes on a fine grid.
+foreach (flux godunov rusanov)
+  seissol_add_damage_riemann(NAME damage-riemann-${flux} FLUX ${flux})
+endforeach()
+
+# The other fluxes between damaged cells, which take their damping from the two wave families of the
+# face (see docs/damage.rst). As for the other materials (bitwise-skew48-*), the mixed flux with the
+# parts of another flux is that flux, and a face map that gives every regular face a flux does what
+# the parameter file does, bit for bit; here on a periodic mesh, as a face at a boundary takes the
+# Godunov flux in place of a mixed one.
+set(SEISSOL_DAMAGE_WAVE "IniCondition.cICType='easi'" "IniCondition.hasTime=0"
+                        "IniCondition.filename='inicondition-damage-wave.yaml'")
+set(SEISSOL_DAMAGE_FLUX_godunov "equations.numflux='godunov'")
+set(SEISSOL_DAMAGE_FLUX_rusanov ${SEISSOL_RUSANOV})
+set(SEISSOL_DAMAGE_FLUX_mixed-godunov "equations.numflux='mixed'" "equations.fluxgpart=1")
+set(SEISSOL_DAMAGE_FLUX_mixed-rusanov "equations.numflux='mixed'" "equations.fluxrpart=1")
+set(SEISSOL_DAMAGE_FLUX_facemap-rusanov "MeshNml.FaceMapFile='facemap-rusanov.yaml'")
+foreach (flux godunov rusanov mixed-godunov mixed-rusanov facemap-rusanov)
+  seissol_add_minitest(
+      NAME smoke-damage-flux-${flux}
+      MESH periodic324
+      PARAMETERS wave.par
+      MATERIAL material-damage-prestrain-30.yaml
+      STEPS 20
+      REQUIRE equations=damage
+      SET ${SEISSOL_DAMAGE_WAVE} ${SEISSOL_DAMAGE_FLUX_${flux}}
+      FILES inicondition-damage-wave.yaml facemap-rusanov.yaml
+      NO_SNAPSHOT
+      ACTIVITY "v1:1e-12"
+      LABELS "smoke;damage;flux")
+endforeach()
+foreach (pair godunov:mixed-godunov rusanov:mixed-rusanov rusanov:facemap-rusanov)
+  string(REPLACE ":" ";" pair ${pair})
+  list(GET pair 0 reference)
+  list(GET pair 1 candidate)
+  seissol_add_comparison(
+      NAME bitwise-damage-flux-${candidate}
+      REFERENCE smoke-damage-flux-${reference}
+      CANDIDATE smoke-damage-flux-${candidate}
+      TOLERANCE 0
+      LABELS "bitwise;damage;flux")
+endforeach()
+
+# A flux with all parts: some of the Godunov flux, with less of its damping in each direction, and
+# some of the damping of the Rusanov flux. A smooth wave is as accurate with it as with the others,
+# and the companion whose cells may be curved, which takes the flux at the points of the face, does
+# on straight cells what its configuration does, to rounding.
+set(SEISSOL_DAMAGE_FLUX_mixed "equations.numflux='mixed'" "equations.fluxgpart=0.8"
+                              "equations.fluxrpart=0.2" "equations.fluxdamping='0.9 0.5 0.7 0.3'")
+seissol_add_damage_wave(
+    NAME damage-anisotropy-30-mixed
+    MATERIAL material-damage-prestrain-30.yaml
+    SET ${SEISSOL_DAMAGE_FLUX_mixed}
+    LABELS "flux")
+foreach (order o4 o6)
+  foreach (variant "" -curved)
+    seissol_add_minitest(
+        NAME smoke-damage-flux-mixed-${order}${variant}
+        MESH periodic324
+        PARAMETERS wave.par
+        MATERIAL material-damage-prestrain-30.yaml
+        STEPS 20
+        REQUIRE configuration=damage-${order}-f64 configurations=damage-${order}-f64-curved
+        SET ${SEISSOL_DAMAGE_WAVE} ${SEISSOL_DAMAGE_FLUX_mixed}
+            "equations.Configuration='damage-${order}-f64${variant}'"
+        FILES inicondition-damage-wave.yaml
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;damage;flux")
+  endforeach()
+  seissol_add_comparison(
+      NAME identity-damage-flux-mixed-${order}-curved
+      REFERENCE smoke-damage-flux-mixed-${order}
+      CANDIDATE smoke-damage-flux-mixed-${order}-curved
+      TOLERANCE 2e-8
+      SCALE vector
+      LABELS "identity;damage;flux")
+endforeach()
+
+# A wave through two damaged solids, one with a quarter of the moduli of the other. At a face between
+# them, both sides damp with the weights of the Godunov flux between the two, with those of the
+# Rusanov flux, or with parts of either (see docs/damage.rst). The companion whose cells may be
+# curved, which takes the flux at the points of the face, does on straight cells what its
+# configuration does, to the rounding of the background stress.
+foreach (case o4 o6 o4-rusanov o4-mixed)
+  string(SUBSTRING ${case} 0 2 order)
+  set(flux)
+  if (case MATCHES "-(rusanov|mixed)$")
+    set(flux ${SEISSOL_DAMAGE_FLUX_${CMAKE_MATCH_1}})
+  endif()
+  foreach (variant "" -curved)
+    seissol_add_minitest(
+        NAME smoke-damage-contrast-${case}${variant}
+        MESH periodic324-halves
+        PARAMETERS wave.par
+        MATERIAL material-damage-contrast.yaml
+        STEPS 20
+        REQUIRE configuration=damage-${order}-f64 configurations=damage-${order}-f64-curved
+        SET ${SEISSOL_DAMAGE_WAVE} ${flux}
+            "equations.Configuration='damage-${order}-f64${variant}'"
+        FILES inicondition-damage-wave.yaml
+        NO_SNAPSHOT
+        ACTIVITY "v1:1e-12"
+        LABELS "smoke;damage")
+  endforeach()
+  seissol_add_comparison(
+      NAME identity-damage-contrast-${case}-curved
+      REFERENCE smoke-damage-contrast-${case}
+      CANDIDATE smoke-damage-contrast-${case}-curved
+      TOLERANCE 2e-8
+      SCALE vector
+      LABELS "identity;damage")
+endforeach()
+
+# In a sponge (see docs/sponge.rst), the waves of a damaged solid decay, but not its damage. The
+# strain of its waves is small against its initial one, a millionth of it, so its stress is linear in
+# them as far, and with one rate everywhere, they are those of the run without a sponge times
+# exp(-rate t). (In single precision, the rounding of the initial strain is too large for that.)
+set(SEISSOL_SPONGE_DAMAGED
+    MESH periodic162
+    PARAMETERS wave.par
+    MATERIAL material-damage-prestrain-30.yaml
+    STEPS 20
+    REQUIRE equations=damage precision=double
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-12"
+    LABELS "identity;sponge;damage")
+seissol_add_minitest(
+    NAME sponge-damage-none
+    ${SEISSOL_SPONGE_DAMAGED}
+    SET ${SEISSOL_DAMAGE_WAVE}
+    FILES inicondition-damage-wave.yaml)
+seissol_add_minitest(
+    NAME sponge-damage-uniform
+    ${SEISSOL_SPONGE_DAMAGED}
+    SET ${SEISSOL_DAMAGE_WAVE} "equations.SpongeFileName='sponge-uniform.yaml'"
+    FILES inicondition-damage-wave.yaml sponge-uniform.yaml)
+seissol_add_comparison(
+    NAME identity-sponge-damage-uniform
+    REFERENCE sponge-damage-none
+    CANDIDATE sponge-damage-uniform
+    TOLERANCE 1e-7
+    SCALE column
+    DECAY 1000
+    COLUMNS eps_xx eps_xy eps_xz v1 v2 v3
+    LABELS "identity;sponge;damage")
+seissol_add_comparison(
+    NAME bitwise-sponge-damage-kept
+    REFERENCE sponge-damage-none
+    CANDIDATE sponge-damage-uniform
+    TOLERANCE 0
+    COLUMNS alpha breakage
+    LABELS "bitwise;sponge;damage")
+
+# A pre-stressed damaged solid whose boundaries hold the background stress of its initial strain
+# (heldbackground): the stress its cells transport is the perturbation of that background, a free
+# surface frees the perturbation alone, and a fault takes the background as its initial stress (see
+# docs/damage.rst).
+#
+# On box48, whose faces are free surfaces, the background of material-damage-prestrain-30.yaml has a
+# traction on every face. Held, the solid stays at rest, to rounding: the background is left out of
+# the stress with the products the stress is formed with, which the compiler may still contract
+# into one rounding on one side and not on the other (1e-16 m/s, a velocity of the order of the
+# rounding of the background over the impedance); freed, the surfaces release it at some m/s
+# (damage-rest-free, which shows that the case has a traction to hold).
+seissol_add_minitest(
+    NAME damage-rest-held
+    MESH box48
+    PARAMETERS wave.par
+    MATERIAL material-damage-prestrain-30.yaml
+    STEPS 20
+    REQUIRE equations=damage
+    SET ${SEISSOL_ZERO_STATE} "equations.heldbackground=1"
+    NO_SNAPSHOT
+    AT_MOST "v1|v2|v3:1e-12"
+    LABELS "smoke;damage")
+seissol_add_minitest(
+    NAME damage-rest-free
+    MESH box48
+    PARAMETERS wave.par
+    MATERIAL material-damage-prestrain-30.yaml
+    STEPS 20
+    REQUIRE equations=damage
+    SET ${SEISSOL_ZERO_STATE}
+    NO_SNAPSHOT
+    ACTIVITY "v1:1e-6"
+    LABELS "smoke;damage")
+
+# The cells that SeisSol puts in front of an absorbing boundary have the initial strain of those that
+# they stand on, and stay at rest with them.
+seissol_add_minitest(
+    NAME damage-rest-layer
+    MESH open96
+    PARAMETERS wave.par
+    MATERIAL material-damage-prestrain-30.yaml
+    STEPS 20
+    REQUIRE equations=damage
+    SET ${SEISSOL_ZERO_STATE} "equations.heldbackground=1" "AbsorbingLayer.Thickness=50"
+    NO_SNAPSHOT
+    AT_MOST "v1|v2|v3:1e-12"
+    LABELS "smoke;damage;sponge")
+
+# A pre-stressed damaged solid whose material varies inside its cells, next to a medium of every
+# other kind, on a periodic box. The damaged cells transport their total stress, the others a
+# perturbation, and a face between them takes the background stress of the damaged cell off at each
+# of its points (see docs/damage.rst), so that the two media stay at rest: with a background that is
+# uniform, whatever the moduli do (damage-rest-beside), with one that varies along the plane between
+# the two (-graded), and with a plane that is curved (-bent). With the background held by the
+# boundaries, the damaged cells transport a perturbation as well, and nothing has to be taken off
+# (-held).
+#
+# Next to another solid, the plane between the two can be a fault. One without a friction law
+# leaves the two media at rest as well (damage-rest-fault), whose perturbation it reads. And one
+# that slips takes the background stress of the damaged solid for its initial stress, whether the
+# boundaries hold it (damage-fault-beside-held) or not (-total): the rupture is, apart from rounding,
+# that of a fault that has this stress from its fault file, next to a damaged solid without an
+# initial strain (-file); on a curved fault (-bent) in the coordinates of every point of it.
+foreach (pair ${SEISSOL_INTERACTION_PAIRS})
+  string(REPLACE ":" ";" pair ${pair})
+  list(GET pair 0 near)
+  list(GET pair 1 far)
+  list(GET pair 2 media)
+  if (NOT near STREQUAL SEISSOL_VERIFICATION_CONFIG OR NOT near MATCHES "^damage-" OR
+      far MATCHES "^damage-")
+    continue()
+  endif()
+  set(rest "v1|v2|v3:1e-12")
+  if ("${near}:${far}" MATCHES "-f32")
+    set(rest "v1|v2|v3:1e-4")
+  endif()
+  set(beside
+      PARAMETERS wave.par
+      STEPS 20
+      TIMESTEP 3.0517578125e-05
+      # the relaxation frequencies are read where a configuration of the run is anelastic
+      SET ${SEISSOL_ZERO_STATE} "equations.ConfigMap='2:${far}'"
+          "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+      AT_MOST ${rest}
+      NO_SNAPSHOT)
+  set(nodal
+      MESH periodic324-halves
+      REQUIRE configuration=${near} configurations=${far} configurations=${near}-nodal
+              configurations=${far}-nodal
+      LABELS "smoke;damage;interaction")
+  seissol_add_minitest(
+      NAME damage-rest-beside-${near}-${far}
+      ${beside} ${nodal}
+      MATERIAL material-damage-beside.yaml)
+  seissol_add_minitest(
+      NAME damage-rest-beside-graded-${near}-${far}
+      ${beside} ${nodal}
+      MATERIAL material-damage-beside-graded.yaml)
+  seissol_add_minitest(
+      NAME damage-rest-beside-held-${near}-${far}
+      ${beside} ${nodal}
+      MATERIAL material-damage-beside-graded.yaml
+      SET "equations.heldbackground=1")
+  seissol_add_minitest(
+      NAME damage-rest-beside-bent-${near}-${far}
+      ${beside}
+      MESH periodic216-halves-bent
+      MATERIAL material-damage-beside.yaml
+      REQUIRE configuration=${near} configurations=${far} configurations=${near}-curved
+              configurations=${far}-curved
+      LABELS "smoke;damage;interaction;curved")
+
+  if (NOT media MATCHES "^solid-(solid|uniform|poro)$")
+    continue()
+  endif()
+  set(welded SET ${SEISSOL_WELDED} FILES fault-welded.yaml)
+  seissol_add_minitest(
+      NAME damage-rest-fault-${near}-${far}
+      ${beside} ${nodal} ${welded}
+      MESH periodic216-fault
+      MATERIAL material-damage-beside.yaml
+      LABELS "dr")
+  seissol_add_minitest(
+      NAME damage-rest-fault-graded-${near}-${far}
+      ${beside} ${nodal} ${welded}
+      MESH periodic216-fault
+      MATERIAL material-damage-beside-graded.yaml
+      LABELS "dr")
+  seissol_add_minitest(
+      NAME damage-rest-fault-bent-${near}-${far}
+      ${beside} ${welded}
+      MESH periodic216-fault-bent
+      MATERIAL material-damage-beside.yaml
+      REQUIRE configuration=${near} configurations=${far} configurations=${near}-curved
+              configurations=${far}-curved
+      LABELS "smoke;damage;interaction;dr;curved")
+
+  set(tolerance 1e-8)
+  if ("${near}:${far}" MATCHES "-f32")
+    set(tolerance ${SEISSOL_RUPTURE_ROUNDING_SINGLE_lsw})
+  endif()
+  foreach (bent "" -bent)
+    set(companions "")
+    set(labels "dr;damage;interaction")
+    if (bent)
+      set(companions configurations=${near}-curved configurations=${far}-curved)
+      list(APPEND labels curved)
+    endif()
+    foreach (variant file held total)
+      set(material material-damage-fault-beside.yaml)
+      set(fault fault1d-lsw-nobackground.yaml)
+      set(held "")
+      if (variant STREQUAL "file")
+        set(material material-damage-fault-beside-file.yaml)
+        set(fault fault1d-lsw-dry.yaml)
+      elseif (variant STREQUAL "held")
+        set(held "equations.heldbackground=1")
+      endif()
+      seissol_add_minitest(
+          NAME damage-fault-beside-${variant}${bent}-${near}-${far}
+          MESH periodic216-fault${bent}
+          PARAMETERS rupture.par
+          MATERIAL ${material}
+          STEPS 64
+          TIMESTEP 3.0517578125e-05
+          REQUIRE configuration=${near} configurations=${far} ${companions}
+          SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='${fault}'" ${held}
+              "equations.ConfigMap='2:${far}'"
+              "equations.FreqCentral=60.0" "equations.FreqRatio=100.0"
+          FILES ${fault} faultreceiver.dat
+          NO_SNAPSHOT
+          ACTIVITY "SRs|SRd:1e-3"
+          LABELS "${labels}")
+      if (NOT variant STREQUAL "file")
+        seissol_add_comparison(
+            NAME identity-damage-fault-beside-${variant}${bent}-${near}-${far}
+            REFERENCE damage-fault-beside-file${bent}-${near}-${far}
+            CANDIDATE damage-fault-beside-${variant}${bent}-${near}-${far}
+            TOLERANCE ${tolerance}
+            SCALE column
+            LABELS "identity;${labels}")
+      endif()
+    endforeach()
+  endforeach()
+endforeach()
+
+# The background of damage-rest-held through the box of curved cells of periodic324-bent, which has
+# no boundary: a uniform stress has no divergence, and the volume term and the faces of a cell take
+# it off to rounding only where the rules integrate the divergence theorem of the cell exactly -- in
+# the weak form, the cofactor of the map at the points of the cell against the normals of its faces
+# and their surface Jacobians at the points of their rule (7e-15 m/s at order 4, and 2e-6 m/s in
+# single precision); where the two disagree, the background drives waves of its own, as it does at
+# the free surfaces of damage-rest-free.
+seissol_add_minitest(
+    NAME damage-rest-curved
+    MESH periodic324-bent
+    PARAMETERS wave.par
+    MATERIAL material-damage-prestrain-30.yaml
+    STEPS 20
+    TIMESTEP 3.0517578125e-05
+    THREADS 4
+    REQUIRE equations=damage "variant=curved"
+    SET ${SEISSOL_ZERO_STATE}
+    NO_SNAPSHOT
+    AT_MOST "v1|v2|v3:1e-12:1e-4"
+    LABELS "smoke;damage")
+
+# A damage that grows through the critical damage of its strain direction, uniformly on a periodic
+# mesh (material-damage-breakage.yaml), with a breakage that grows at ten times its rate and a
+# granular branch to take over, under both rules of where the two stop (damagesaturation). Under
+# the critical one the damage stops at the critical damage, 0.692, and the breakage with it, at
+# some 0.35; under the one of Niu et al. both grow on, the breakage to one and the damage, slowed by
+# it, to some 0.785. Either way the state stays uniform, and so at rest: past the critical damage it
+# is the breakage that keeps the blend of the two branches carrying waves. What rounding leaves of
+# the background, up to 1.4e-14 m/s and 7e-6 m/s in single precision, does not grow over the run.
+seissol_add_minitest(
+    NAME damage-breakage-critical
+    MESH periodic324
+    PARAMETERS wave.par
+    MATERIAL material-damage-breakage.yaml
+    STEPS 512
+    TIMESTEP 6.103515625e-05
+    THREADS 4
+    REQUIRE equations=damage
+    SET ${SEISSOL_ZERO_STATE} "equations.breakagerate=1e-2" "equations.betaalpha=0.05"
+        "equations.ab0=1.263e10" "equations.ab2=2.09e10" "equations.damagesaturation='critical'"
+    NO_SNAPSHOT
+    ACTIVITY "alpha:0.68" "breakage:0.2"
+    AT_MOST "alpha:0.70" "breakage:0.5" "v1|v2|v3:1e-10:1e-4"
+    LABELS "smoke;damage")
+seissol_add_minitest(
+    NAME damage-breakage-one
+    MESH periodic324
+    PARAMETERS wave.par
+    MATERIAL material-damage-breakage.yaml
+    STEPS 512
+    TIMESTEP 6.103515625e-05
+    THREADS 4
+    REQUIRE equations=damage
+    SET ${SEISSOL_ZERO_STATE} "equations.breakagerate=1e-2" "equations.betaalpha=0.05"
+        "equations.ab0=1.263e10" "equations.ab2=2.09e10" "equations.damagesaturation='one'"
+    NO_SNAPSHOT
+    ACTIVITY "alpha:0.75" "breakage:0.99"
+    AT_MOST "v1|v2|v3:1e-10:1e-4"
+    LABELS "smoke;damage")
+
+# The same with the smallest critical damage of all strain directions as the bound, 0.5352, whatever
+# stops there (damagestop): in a uniform state, all three are the same but for the last step before
+# the bound. A node that stops on its own takes no more in it than it has room for, so the damage
+# ends at the bound itself; a cell that stops as a whole ends up to a step past it. The critical
+# damage is no bound for nodes that stop on their own: it moves with their strain, a node grows again
+# where it rises and does not heal where it falls, and the state does not stay uniform. Therefore
+# the run refuses that.
+foreach (stop cell point limiter)
+  if (stop STREQUAL cell)
+    set(most 0.538)
+  else()
+    set(most 0.536)
+  endif()
+  seissol_add_minitest(
+      NAME damage-breakage-convex-${stop}
+      MESH periodic324
+      PARAMETERS wave.par
+      MATERIAL material-damage-breakage.yaml
+      STEPS 512
+      TIMESTEP 6.103515625e-05
+      THREADS 4
+      REQUIRE equations=damage
+      SET ${SEISSOL_ZERO_STATE} "equations.breakagerate=1e-2" "equations.betaalpha=0.05"
+          "equations.ab0=1.263e10" "equations.ab2=2.09e10" "equations.damagesaturation='convex'"
+          "equations.damagestop='${stop}'"
+      NO_SNAPSHOT
+      ACTIVITY "alpha:0.535" "breakage:0.02"
+      AT_MOST "alpha:${most}" "breakage:0.03" "v1|v2|v3:1e-10:1e-4"
+      LABELS "smoke;damage")
+endforeach()
+seissol_add_minitest(
+    NAME reject-damage-critical-point
+    MESH periodic324
+    PARAMETERS wave.par
+    MATERIAL material-damage-breakage.yaml
+    STEPS 2
+    REQUIRE equations=damage
+    SET ${SEISSOL_ZERO_STATE} "equations.damagesaturation='critical'" "equations.damagestop='point'"
+    EXPECT_FAILURE "need a bound that does not move with their strain"
+    LABELS "damage")
+
+# The rupture of fault1d-lsw.yaml in a damaged solid in its elastic limit, once with the background
+# stress in the fault file and a material without an initial strain (damage-fault1d-background-file)
+# and once with the background as the initial strain of the material, held, and none in the fault
+# file (damage-fault1d-background-held), which the fault then takes as its initial stress in the
+# frame of the face: the two solve the same problem, and differ by rounding. What the fault sends out
+# leaves through the outflow planes, at a few m/s; a boundary that does not absorb it lets the
+# scheme of order 6 grow from it (to 1e4 m/s within the run).
+foreach (variant file held)
+  if (variant STREQUAL "file")
+    set(material material-damage-fault1d.yaml)
+    set(fault fault1d-lsw.yaml)
+    set(held)
+  else()
+    set(material material-damage-fault1d-background.yaml)
+    set(fault fault1d-lsw-nobackground.yaml)
+    set(held "equations.heldbackground=1")
+  endif()
+  seissol_add_minitest(
+      NAME damage-fault1d-background-${variant}
+      MESH fault1d
+      PARAMETERS rupture1d.par
+      MATERIAL ${material}
+      STEPS 1536
+      THREADS 4
+      REQUIRE equations=damage precision=double
+      SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='${fault}'" ${held}
+      FILES ${fault} faultreceiver.dat
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-3"
+      AT_MOST "v1|v2|v3:20"
+      LABELS "dr;damage")
+endforeach()
+seissol_add_comparison(
+    NAME identity-damage-fault1d-background
+    REFERENCE damage-fault1d-background-file
+    CANDIDATE damage-fault1d-background-held
+    TOLERANCE 1e-8
+    SCALE column
+    LABELS "identity;dr;damage")
+
+# The damage and the breakage of a cell are unknowns of it, so a checkpoint holds them, while the
+# background is formed anew from the material: a restart in the middle of the rupture goes on as
+# the run does without one.
+seissol_add_minitest(
+    NAME damage-fault1d-background-held-restart
+    MESH fault1d
+    PARAMETERS rupture1d.par
+    MATERIAL material-damage-fault1d-background.yaml
+    STEPS 1536
+    RESTART 768
+    THREADS 4
+    REQUIRE equations=damage precision=double
+    SET "DynamicRupture.FL=16"
+        "DynamicRupture.ModelFileName='fault1d-lsw-nobackground.yaml'"
+        "equations.heldbackground=1"
+    FILES fault1d-lsw-nobackground.yaml faultreceiver.dat
+    NO_SNAPSHOT
+    LABELS "restart;dr;damage")
+seissol_add_comparison(
+    NAME bitwise-damage-fault1d-background-held-restart
+    REFERENCE damage-fault1d-background-held
+    CANDIDATE damage-fault1d-background-held-restart
+    TOLERANCE 0
+    RESTARTED 0.5
+    LABELS "bitwise;restart;dr;damage")
+
+# The rupture of fault-lsw.yaml through a solid that it damages, on one rank and on four, with the
+# Rusanov flux and the upwind one of the Godunov setting next to the fault: the two sides of a face
+# between two ranks take the same flux, from the same two traces, so the two runs are the same. In
+# the cells at the fault the damage grows until it saturates, at its critical damage of some 0.76,
+# after about 90 steps, and it varies inside them: were it to stop with the mean of the cell only,
+# its largest values would pass that critical damage, and the velocities, some 6 m/s here, would
+# overflow within the run. Between the points of the material that hold to it, the damage of a cell
+# is larger than that, by the more the fewer they are: up to 0.91 at the receivers with
+# DAMAGE_POINTS=sq.
+foreach (ranks 1 4)
+  if (ranks EQUAL 1)
+    set(suffix)
+    set(options)
+  else()
+    set(suffix "-mpi${ranks}")
+    set(options RANKS ${ranks})
+  endif()
+  seissol_add_minitest(
+      NAME damage-rupture${suffix}
+      MESH fault48
+      PARAMETERS rupture.par
+      MATERIAL material-damage-rupture.yaml
+      STEPS 128
+      ${options}
+      REQUIRE equations=damage
+      SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
+          "Output.RFileName='receiver-damage-rupture.dat'" "equations.numflux='rusanov'"
+      FILES fault-lsw.yaml faultreceiver.dat receiver-damage-rupture.dat
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-3" "alpha:0.4"
+      AT_MOST "alpha:0.95" "v1|v2|v3:20"
+      LABELS "smoke;mpi;dr;damage")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-damage-rupture-mpi4
+    REFERENCE damage-rupture
+    CANDIDATE damage-rupture-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr;damage")
+
+# The same rupture with every node of a cell stopping on its own (damagestop), six times as long, so
+# that the waves which come back from the boundaries turn the strain of the cells that are damaged
+# already. The bound of the damage is the smallest critical damage of all strain directions
+# (damagesaturation), 0.5419, which all cells at the fault reach. Were it the critical damage of the
+# momentary direction, up to one, the velocities would overflow within the run, as some points then
+# have more damage than the new direction allows. Between the nodes, the polynomials pass the bound,
+# by up to a fifth in order 3. What every node keeps beside them (point) goes through a checkpoint as
+# well.
+foreach (stop point limiter)
+  foreach (ranks 1 4)
+    if (ranks EQUAL 1)
+      set(suffix)
+      set(options)
+    else()
+      set(suffix "-mpi${ranks}")
+      set(options RANKS ${ranks})
+    endif()
+    seissol_add_minitest(
+        NAME damage-rupture-${stop}${suffix}
+        MESH fault48
+        PARAMETERS rupture.par
+        MATERIAL material-damage-rupture.yaml
+        STEPS 768
+        ${options}
+        REQUIRE equations=damage
+        SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
+            "Output.RFileName='receiver-damage-rupture.dat'" "equations.numflux='rusanov'"
+            "equations.damagesaturation='convex'" "equations.damagestop='${stop}'"
+        FILES fault-lsw.yaml faultreceiver.dat receiver-damage-rupture.dat
+        NO_SNAPSHOT
+        ACTIVITY "SRs|SRd:1e-3" "alpha:0.54"
+        AT_MOST "alpha:0.68" "v1|v2|v3:25"
+        LABELS "smoke;mpi;dr;damage")
+  endforeach()
+  seissol_add_comparison(
+      NAME bitwise-damage-rupture-${stop}-mpi4
+      REFERENCE damage-rupture-${stop}
+      CANDIDATE damage-rupture-${stop}-mpi4
+      TOLERANCE 0
+      LABELS "bitwise;mpi;dr;damage")
+endforeach()
+seissol_add_minitest(
+    NAME damage-rupture-point-restart
+    MESH fault48
+    PARAMETERS rupture.par
+    MATERIAL material-damage-rupture.yaml
+    STEPS 768
+    RESTART 384
+    REQUIRE equations=damage
+    SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault-lsw.yaml'"
+        "Output.RFileName='receiver-damage-rupture.dat'" "equations.numflux='rusanov'"
+        "equations.damagesaturation='convex'" "equations.damagestop='point'"
+    FILES fault-lsw.yaml faultreceiver.dat receiver-damage-rupture.dat
+    NO_SNAPSHOT
+    LABELS "restart;dr;damage")
+seissol_add_comparison(
+    NAME bitwise-damage-rupture-point-restart
+    REFERENCE damage-rupture-point
+    CANDIDATE damage-rupture-point-restart
+    TOLERANCE 0
+    RESTARTED 0.5
+    LABELS "bitwise;restart;dr;damage")
+
+# The same with a friction that has a memory of its own: fast velocity weakening with thermal
+# pressurization. Its state and its pore pressure follow the slip rate, which in turn depends on
+# what the damaged cells at the fault still hold.
+foreach (ranks 1 4)
+  if (ranks EQUAL 1)
+    set(suffix)
+    set(options)
+  else()
+    set(suffix "-mpi${ranks}")
+    set(options RANKS ${ranks})
+  endif()
+  seissol_add_minitest(
+      NAME damage-rupture-rs-fvw-tp${suffix}
+      MESH fault48
+      PARAMETERS rupture.par
+      MATERIAL material-damage-rupture.yaml
+      STEPS 128
+      ${options}
+      REQUIRE equations=damage
+      SET "DynamicRupture.FL=103" "DynamicRupture.ModelFileName='fault-rs-fvw-tp-weakening.yaml'"
+          ${SEISSOL_RS_FVW} ${SEISSOL_TP} ${SEISSOL_FAULT1D_TP_OUTPUT}
+          "Output.RFileName='receiver-damage-rupture.dat'" "equations.numflux='rusanov'"
+      FILES fault-rs-fvw-tp-weakening.yaml faultreceiver.dat receiver-damage-rupture.dat
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1" "P_f:1e6" "alpha:0.4"
+      AT_MOST "alpha:0.95" "v1|v2|v3:20"
+      LABELS "smoke;mpi;dr;damage")
+endforeach()
+seissol_add_comparison(
+    NAME bitwise-damage-rupture-rs-fvw-tp-mpi4
+    REFERENCE damage-rupture-rs-fvw-tp
+    CANDIDATE damage-rupture-rs-fvw-tp-mpi4
+    TOLERANCE 0
+    LABELS "bitwise;mpi;dr;damage")
+
+# The same two on fault1d-curved, whose fault bends with its cells (CURVILINEAR, the companion
+# damage-<o>-<p>-curved): the background of the fault file is turned into the frame of each point of
+# the fault, and the held one is formed in that frame from the strain of the material, so that the
+# two still solve the same problem.
+foreach (variant file held)
+  if (variant STREQUAL "file")
+    set(material material-damage-fault1d.yaml)
+    set(fault fault1d-lsw.yaml)
+    set(held)
+  else()
+    set(material material-damage-fault1d-background.yaml)
+    set(fault fault1d-lsw-nobackground.yaml)
+    set(held "equations.heldbackground=1")
+  endif()
+  seissol_add_minitest(
+      NAME damage-fault1d-background-${variant}-curved
+      MESH fault1d-curved
+      PARAMETERS rupture1d.par
+      MATERIAL ${material}
+      STEPS 1536
+      THREADS 4
+      REQUIRE equations=damage precision=double "variant=curved"
+      SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='${fault}'" ${held}
+      FILES ${fault} faultreceiver.dat
+      NO_SNAPSHOT
+      ACTIVITY "SRs|SRd:1e-3"
+      AT_MOST "v1|v2|v3:20"
+      LABELS "dr;damage")
+endforeach()
+seissol_add_comparison(
+    NAME identity-damage-fault1d-background-curved
+    REFERENCE damage-fault1d-background-file-curved
+    CANDIDATE damage-fault1d-background-held-curved
+    TOLERANCE 1e-8
+    SCALE column
+    LABELS "identity;dr;damage")
+
+# A locked fault in a uniform stress, on fault1d-periodic-curved, which bends the fault with its
+# cells and has no boundary: the background of material-damage-fault1d-background.yaml is the
+# stress the cells transport (not held), and the fault takes it across at each of its points, in
+# the frame of the point. A uniform stress has no divergence, so everything stays at rest wherever
+# the rotation of each point into the coordinates of the fault, its lift back and the faces of the
+# curved cells around the fault agree.
+seissol_add_minitest(
+    NAME damage-fault-locked-curved
+    MESH fault1d-periodic-curved
+    PARAMETERS rupture1d.par
+    MATERIAL material-damage-fault1d-background.yaml
+    STEPS 64
+    THREADS 4
+    REQUIRE equations=damage precision=double "variant=curved"
+    SET "DynamicRupture.FL=16" "DynamicRupture.ModelFileName='fault1d-lsw-locked.yaml'"
+    FILES fault1d-lsw-locked.yaml faultreceiver.dat
+    NO_SNAPSHOT
+    AT_MOST "v1|v2|v3:1e-10" "SRs|SRd:1e-10"
+    LABELS "dr;damage")
 
 # ---------------------------------------------------------------------------
 # Waves with an exact solution, apart from the planar wave of the convergence
@@ -4598,12 +5594,13 @@ if (NETCDF)
           NAME source-${motion}-${name}
           MESH box48
           PARAMETERS wave.par
+          MATERIAL material-finite-sources.yaml
           STEPS 20
           RANKS ${ranks}
           SET ${SEISSOL_ZERO_STATE} "SourceType.Type=${type}"
               "SourceType.FileName='source-${motion}-s{fused}.${name}'"
           FILES "${SEISSOL_FINITE_SOURCES}/source-${motion}-s{fused}.${name}"
-          REQUIRE equations=elastic
+          REQUIRE equations=elastic|damage
           ACTIVITY "v1|v2|v3:1e-12"
           NO_SNAPSHOT
           LABELS "smoke;source;nrf")

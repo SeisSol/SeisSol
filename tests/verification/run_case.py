@@ -694,6 +694,11 @@ def receiver_columns(name, simulations):
     return [[f"{name}[{index}]"] for index in range(simulations)]
 
 
+# Beyond this, a value a receiver records has no meaning in any case: a run that became
+# unstable has grown past it, and in double precision it stays finite long after.
+LARGEST_VALUE = 1e30
+
+
 def check_outputs(
     work,
     prefix,
@@ -702,18 +707,21 @@ def check_outputs(
     expect_zero=False,
     simulations=1,
     bounds=(),
+    single=False,
 ):
     """Check that the run produced finite output, and that it did something.
 
-    Both the volume receivers and the on-fault receivers are read. With
+    A value past LARGEST_VALUE counts as one that is not finite. Both the
+    volume receivers and the on-fault receivers are read. With
     ``expect_zero`` the demand is the opposite of activity: every value the
     volume receivers record, except the time, has to be exactly zero, as it
     must be for a zero initial state without sources. The on-fault receivers
     are left out of that demand, since friction coefficients and state
-    variables are not zero on a fault at rest. ``bounds`` demands of single
+    variables are not zero on a fault at rest. ``bounds`` demands of
     columns that no value exceeds a bound, e.g. of the slip rate of a fault
-    that creeps. With fused simulations, each of them has to show the activity
-    on its own.
+    that creeps; ``single`` tells whether the run computed in single
+    precision, for which a bound can have another value. With fused
+    simulations, each of them has to show the activity on its own.
     """
     problems = []
     directory = work / Path(prefix).parent
@@ -748,13 +756,21 @@ def check_outputs(
                     f"{path.name}: {len(nonzero)} nonzero values where zero is "
                     f"required, largest |{name}| = {size:.3g}"
                 )
+        blew_up = False
         for row in rows:
             for column, value in enumerate(row):
-                if require_finite and not math.isfinite(value):
-                    problems.append(f"{path.name}: non-finite value in column {column}")
-                    break
                 name = names[column] if column < len(names) else str(column)
+                # (written so that NaN fails as well)
+                if require_finite and not abs(value) <= LARGEST_VALUE:
+                    problems.append(
+                        f"{path.name}: {name} is {value:g} at t = {row[0]:g} s: "
+                        "the run blew up"
+                    )
+                    blew_up = True
+                    break
                 extrema[name] = max(extrema.get(name, 0.0), abs(value))
+            if blew_up:
+                break
 
     for demand in activity:
         # "SRs|SRd:1e-6" is satisfied by either column; which fault direction
@@ -790,14 +806,19 @@ def check_outputs(
                 )
 
     for demand in bounds:
-        name, _, bound = demand.partition(":")
-        for (column,) in receiver_columns(name, simulations):
-            if column not in extrema:
-                problems.append(f"the receivers do not contain {column!r}")
-            elif extrema[column] > float(bound):
-                problems.append(
-                    f"max |{column}| is {extrema[column]:g}, expected at most {bound}"
-                )
+        # "v1|v2:1e-12" bounds both columns, "v1|v2:1e-12:1e-4" by another
+        # value in single precision
+        names, *values = demand.split(":")
+        bound = values[-1 if single else 0]
+        for name in names.split("|"):
+            for (column,) in receiver_columns(name, simulations):
+                if column not in extrema:
+                    problems.append(f"the receivers do not contain {column!r}")
+                elif extrema[column] > float(bound):
+                    problems.append(
+                        f"max |{column}| is {extrema[column]:g}, expected at most "
+                        f"{bound}"
+                    )
     return problems
 
 
@@ -928,6 +949,7 @@ COMPONENTS = (
     ("v1", "v2", "v3"),
     ("v1_f", "v2_f", "v3_f"),
     ("s_xx", "s_yy", "s_zz", "s_xy", "s_yz", "s_xz"),
+    ("eps_xx", "eps_yy", "eps_zz", "eps_xy", "eps_yz", "eps_xz"),
 )
 
 
@@ -967,6 +989,7 @@ def compare_receivers(
     scale="value",
     until=None,
     restarted=None,
+    columns=(),
     decay=0.0,
 ):
     """Compare two runs' receiver output.
@@ -996,6 +1019,9 @@ def compare_receivers(
     of the discretization, for which `restarted` is the tolerance. It is relative
     to the largest value at that time in all receivers, of all components of a
     vector: a first sample without the wave field would be off by one.
+
+    With `columns`, only the quantities of these names are compared, as for two
+    materials that have no others in common.
 
     With `decay`, everything in the candidate is that of the reference times
     exp(-decay t) (a sponge with this rate everywhere).
@@ -1051,6 +1077,23 @@ def compare_receivers(
             rows_left = [
                 row for row in rows_left if row[0] < until or (last and row[0] == until)
             ]
+        others, rows_right = read_receiver(right[name])
+        if columns:
+            kept = [
+                [0, *(c for quantity in columns for c in columns_of(labels, quantity))]
+                for labels in (names, others)
+            ]
+            names, others = (
+                [labels[column] for column in keep]
+                for labels, keep in zip((names, others), kept)
+            )
+            rows_left, rows_right = (
+                [[row[column] for column in keep] for row in rows]
+                for rows, keep in zip((rows_left, rows_right), kept)
+            )
+            if names != others:
+                problems.append(f"{name}: the runs have other simulations")
+                continue
         if restarted is not None and "-faultreceiver-" in name:
             times = {row[0]: index for index, row in enumerate(rows_left)}
             start = times.get(rows_right[0][0]) if rows_right else None
@@ -2037,6 +2080,7 @@ def _command_run(args):
             args.expect_zero,
             simulation_count(parameters, capabilities),
             args.at_most,
+            capabilities["precision"] == "single",
         )
         problems += check_summary(work, prefix, args.expect_summary)
         problems += [
@@ -2132,6 +2176,7 @@ def _command_compare(args):
             scale=args.scale,
             until=args.until,
             restarted=args.restarted,
+            columns=args.column,
             decay=args.decay,
         )
     if args.energies is not None:
@@ -2837,7 +2882,15 @@ def compare_fault1d(
                 fluid[1] if fluid is not None and np.any(fluid[1]) else None,
             )
         fields, pressure = waves[distance]
-        found = _volume_deviations(names, rows, step, fields, pressure=pressure)
+        found = _volume_deviations(
+            names,
+            rows,
+            step,
+            fields,
+            pressure=pressure,
+            # only a damaged solid needs it, which is isotropic here
+            stiffness=(problem.left if distance < 0.0 else problem.right).stiffness,
+        )
         for name, value in found.items():
             worst(name, value)
     return deviations
@@ -3001,7 +3054,11 @@ def compare_sliding_ring(
             problem.radiated(series, radius - problem.relaxation.radius),
             np.column_stack((outwards, np.cross(axis, outwards), axis)),
         )
-        found.append(_volume_deviations(names, rows, step, fields))
+        medium = problem.left if radius < problem.relaxation.radius else problem.right
+        found.append(
+            # only a damaged solid needs the stiffness, which is isotropic here
+            _volume_deviations(names, rows, step, fields, stiffness=medium.stiffness)
+        )
         largest.append([np.linalg.norm(field, axis=1).max() for field in fields[:2]])
     for name, scales in zip(("velocity", "stress"), np.transpose(largest)):
         for each, scale in zip(found, scales):
@@ -3164,11 +3221,15 @@ def _relaxing_energies(problem, series, energies, area, extent, rotation):
     return exact
 
 
-def _volume_deviations(names, rows, step, radiated, end=None, pressure=None):
+def _volume_deviations(
+    names, rows, step, radiated, end=None, pressure=None, stiffness=None
+):
     """The deviations of what a volume receiver records from the velocity
     and the stress of the exact solution, which `radiated` gives per step of
     its integration, as vectors in global coordinates, and from the pore
-    pressure `pressure`, if given; up to the time `end`, if given."""
+    pressure `pressure`, if given; up to the time `end`, if given. A damaged
+    solid records its strain, whose stress is that of the `stiffness` (in Voigt
+    notation, in the order of fault1d.VOIGT)."""
     import fault1d
     import numpy as np
 
@@ -3201,8 +3262,14 @@ def _volume_deviations(names, rows, step, radiated, end=None, pressure=None):
     index = [names.index(name) for name in ("v1", "v2", "v3")]
     error = np.linalg.norm(recorded[:, index] - velocity, axis=1)
     deviations["velocity"] = float(error.max() / np.linalg.norm(velocity, axis=1).max())
-    index = [names.index(f"s_{name}") for name in fault1d.VOIGT]
-    error = np.linalg.norm(recorded[:, index] - stress, axis=1)
+    if "eps_xx" in names:
+        strain = recorded[:, [names.index(f"eps_{name}") for name in fault1d.VOIGT]]
+        # the receivers record the components of the tensor, half the shear
+        strain[:, 3:] *= 2.0
+        stresses = strain @ np.asarray(stiffness).T
+    else:
+        stresses = recorded[:, [names.index(f"s_{name}") for name in fault1d.VOIGT]]
+    error = np.linalg.norm(stresses - stress, axis=1)
     deviations["stress"] = float(error.max() / np.linalg.norm(stress, axis=1).max())
     if pressure is not None:
         error = np.abs(recorded[:, names.index("p")] - fields[2][:, 0])
@@ -4646,6 +4713,369 @@ def _wave_energies(states, rho, mu, lam, volume):
     return kinetic, 0.5 * volume * density
 
 
+def _command_damageriemann(args):
+    """Hold the Riemann problems of a damaged solid along x against a solution of
+    finite volumes on a fine grid (see damageriemann.py)."""
+    import damageriemann
+    import damagewave
+    import easimodel
+    import fault1d
+    import numpy as np
+
+    result = {"name": f"exact-{args.name}"}
+    case_path = Path(args.case_result)
+    case = (
+        json.loads(case_path.read_text(encoding="utf-8"))
+        if case_path.exists()
+        else None
+    )
+    if case is None or case["status"] != "run":
+        result["status"] = "skipped"
+        result["reason"] = [
+            "the case was skipped" if case else "the case left no result behind"
+        ]
+        record(args.result, result)
+        print(f"skipped: {result['reason'][0]}")
+        return SKIP_RETURN_CODE
+    if case.get("problems"):
+        print(
+            "error: the case itself failed; there is nothing to compare",
+            file=sys.stderr,
+        )
+        return 1
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    materials = fault1d.read_constant_maps(
+        work / parameters.get("equations", "MaterialFileName")
+    )
+    material = dict(materials.get(None, {}))
+    material.update(materials.get(1, {}))
+    initial = easimodel.load(
+        work / parameters.get("IniCondition", "filename").strip("'\"")
+    )
+    manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
+    length = float(manifest["spec"]["size"][0])
+
+    # the states on both sides of x = 0, which the ends of the periodic column
+    # join the other way round
+    sides = [easimodel.evaluate_at(initial, (x, 0.0, 0.0)) for x in (-1.0, 1.0)]
+    for name in damagewave.PASSIVE + ("alpha", "breakage"):
+        if float(sides[0].get(name, 0.0)) != float(sides[1].get(name, 0.0)):
+            raise SystemExit(
+                f"{name} has to be the same on both sides: the flux along x keeps it"
+            )
+    for name in damagewave.PASSIVE:
+        if float(sides[0].get(name, 0.0)) != 0.0:
+            raise SystemExit(
+                f"the initial {name} has to be zero: the reference keeps it"
+            )
+    if float(sides[0].get("breakage", 0.0)) != 0.0:
+        raise SystemExit("the reference holds without breakage")
+    if float(material.get("Cd", 0.0)) != 0.0:
+        raise SystemExit("the reference holds where the damage does not grow (Cd = 0)")
+    alpha = float(sides[0].get("alpha", 0.0))
+    left, right = (
+        np.array([float(side.get(name, 0.0)) for name in damagewave.ACTIVE])
+        for side in sides
+    )
+    column = damageriemann.Column(damagewave.DamagedSolid(material, alpha))
+
+    prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
+    paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
+    if not paths:
+        raise SystemExit("the case wrote no receivers")
+    records = []
+    for path in paths:
+        names, rows = read_receiver(path)
+        header = read_receiver_header(path)
+        records.append((float(header["x1"][0]), names, np.array(rows)))
+    positions = np.array([x for x, _, _ in records])
+    end = max(float(rows[-1, names.index("Time")]) for _, names, rows in records)
+
+    # the reference at the receivers, sampled at every step and taken onto
+    # the times of the receivers
+    cells = args.cells
+    dx = length / cells
+    centers = -0.5 * length + (np.arange(cells) + 0.5) * dx
+
+    def sample(t, q):
+        return t, np.stack(
+            [np.interp(positions, centers, q[:, k], period=length) for k in range(6)],
+            axis=-1,
+        )
+
+    samples = damageriemann.solve(
+        column, left, right, length, cells, end, flux="local", order=2, sample=sample
+    )
+    times = np.array([t for t, _ in samples])
+    values = np.array([v for _, v in samples])
+
+    # relative to the largest jump of each kind: a wave of one family moves the
+    # components of the others as well, more than a small jump of their own
+    jumps = np.abs(right - left)
+    scales = {"strain": float(jumps[:3].max()), "velocity": float(jumps[3:].max())}
+    worst = {"strain": 0.0, "velocity": 0.0, "passive": 0.0, "alpha": 0.0}
+    for index, (x, names, rows) in enumerate(records):
+        recorded_times = rows[:, names.index("Time")]
+        for k, name in enumerate(damagewave.ACTIVE):
+            kind = "strain" if k < 3 else "velocity"
+            expected = np.interp(recorded_times, times, values[:, index, k])
+            for column_index in columns_of(names, name):
+                deviation = float(np.mean(np.abs(rows[:, column_index] - expected)))
+                worst[kind] = _larger(worst[kind], deviation / scales[kind])
+        for name in damagewave.PASSIVE:
+            for column_index in columns_of(names, name):
+                worst["passive"] = _larger(
+                    worst["passive"],
+                    float(np.max(np.abs(rows[:, column_index]))) / scales["strain"],
+                )
+        for column_index in columns_of(names, "alpha"):
+            worst["alpha"] = _larger(
+                worst["alpha"], float(np.max(np.abs(rows[:, column_index] - alpha)))
+            )
+
+    capabilities = case["capabilities"]
+    key = "{}/{}/o{}/{}".format(
+        args.name,
+        capabilities["equations"],
+        capabilities["order"],
+        capabilities["precision"],
+    )
+    problems = judge_deviations(args.thresholds, key, worst, args.record)
+    result["configuration"] = key
+    result["status"] = "run"
+    result["deviations"] = worst
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+def _damage_plane_wave(work, parameters, state, length, receivers):
+    """The plane wave of _command_damagewave through a uniform solid: its scales,
+    its damage, and what it gives at each of the receivers `receivers`."""
+    import damagewave
+    import fault1d
+    import numpy as np
+
+    materials = fault1d.read_constant_maps(
+        work / parameters.get("equations", "MaterialFileName")
+    )
+    material = dict(materials.get(None, {}))
+    material.update(materials.get(1, {}))
+    wavenumber = 2.0 * math.pi / length
+
+    # the initial state is a cosine of one wavelength along x; read its amplitudes
+    # where the cosine is one, and hold it there, at a quarter and at a half of the
+    # wavelength to that shape
+    amplitudes = state(0.0)
+    strains = damagewave.ACTIVE[:3] + damagewave.PASSIVE
+    scales = {
+        "strain": max(abs(float(amplitudes.get(n, 0.0))) for n in strains),
+        "velocity": max(
+            abs(float(amplitudes.get(n, 0.0))) for n in damagewave.ACTIVE[3:]
+        ),
+    }
+    for offset, factor in ((0.25, 0.0), (0.5, -1.0), (0.125, math.sqrt(0.5))):
+        shifted = state(offset * length)
+        for name in damagewave.ACTIVE + damagewave.PASSIVE:
+            expected = factor * float(amplitudes.get(name, 0.0))
+            scale = scales["strain" if name in strains else "velocity"]
+            if abs(float(shifted.get(name, 0.0)) - expected) > 1e-12 * scale:
+                raise SystemExit(
+                    f"the initial {name} is not a cosine of one wavelength along x"
+                )
+    for name in damagewave.PASSIVE:
+        if float(amplitudes.get(name, 0.0)) != 0.0:
+            raise SystemExit(
+                f"the initial {name} has to be zero: a wave along x keeps it"
+            )
+    alpha = float(amplitudes.get("alpha", 0.0))
+    if float(amplitudes.get("breakage", 0.0)) != 0.0:
+        raise SystemExit("the exact solution holds without breakage")
+    if float(material.get("Cd", 0.0)) != 0.0:
+        raise SystemExit(
+            "the exact solution holds where the damage does not grow (Cd = 0)"
+        )
+
+    solid = damagewave.DamagedSolid(material, alpha)
+    wave = damagewave.PlaneWave(
+        solid,
+        {name: float(amplitudes.get(name, 0.0)) for name in damagewave.ACTIVE},
+        wavenumber,
+    )
+    print(
+        "the speeds of the waves along x: "
+        + ", ".join(f"{speed:.6g}" for speed in wave.speeds)
+    )
+    expected = [wave.at(np.full_like(times, x), times) for x, times in receivers]
+    return scales, alpha, expected
+
+
+def _damage_column(work, parameters, state, length, receivers, points):
+    """The same for a solid that varies along x (see damagewave.VaryingColumn),
+    from the material and the initial state at the points of a column of
+    `points` points."""
+    import damagewave
+    import easimodel
+    import numpy as np
+
+    model = easimodel.load(
+        work / parameters.get("equations", "MaterialFileName").strip("'\"")
+    )
+    grid = damagewave.VaryingColumn.grid(points, length)
+    materials = [easimodel.evaluate_at(model, (x, 0.0, 0.0), 1) for x in grid]
+    if any(material is None for material in materials):
+        raise SystemExit("the material does not cover the column along x")
+    starts = [state(x) for x in grid]
+    strains = damagewave.ACTIVE[:3] + damagewave.PASSIVE
+    scales = {
+        "strain": max(abs(float(s.get(n, 0.0))) for s in starts for n in strains),
+        "velocity": max(
+            abs(float(s.get(n, 0.0))) for s in starts for n in damagewave.ACTIVE[3:]
+        ),
+    }
+    for name in damagewave.PASSIVE:
+        if any(float(s.get(name, 0.0)) != 0.0 for s in starts):
+            raise SystemExit(
+                f"the initial {name} has to be zero: a wave along x keeps it"
+            )
+    alphas = {float(s.get("alpha", 0.0)) for s in starts}
+    if len(alphas) != 1:
+        raise SystemExit("the reference holds at a damage that is the same everywhere")
+    alpha = alphas.pop()
+    if any(float(s.get("breakage", 0.0)) != 0.0 for s in starts):
+        raise SystemExit("the reference holds without breakage")
+    if any(float(material.get("Cd", 0.0)) != 0.0 for material in materials):
+        raise SystemExit("the reference holds where the damage does not grow (Cd = 0)")
+
+    try:
+        column = damagewave.VaryingColumn(
+            [damagewave.DamagedSolid(material, alpha) for material in materials],
+            [[float(s.get(name, 0.0)) for s in starts] for name in damagewave.ACTIVE],
+            length,
+        )
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+
+    # one run of the column through the times of all receivers
+    times = np.unique(np.concatenate([sampled for _, sampled in receivers]))
+    positions = np.array([x for x, _ in receivers])
+    values = np.empty((len(times), len(receivers), len(damagewave.ACTIVE)))
+    for index, time in enumerate(times):
+        column.advance(time)
+        values[index] = column.at(positions)
+    expected = [
+        values[np.searchsorted(times, sampled), receiver]
+        for receiver, (_, sampled) in enumerate(receivers)
+    ]
+    return scales, alpha, expected
+
+
+def _command_damagewave(args):
+    """Hold a plane wave of small amplitude through a damaged solid that a uniform
+    strain pre-stresses against its exact solution, the waves of the tangent of the
+    stress at the pre-strain (see damagewave.py); or, with --reference column, a
+    wave through a solid that varies along x against a column of that solid along
+    x (damagewave.VaryingColumn)."""
+    import damagewave
+    import easimodel
+    import numpy as np
+
+    result = {"name": f"exact-{args.name}"}
+    case_path = Path(args.case_result)
+    case = (
+        json.loads(case_path.read_text(encoding="utf-8"))
+        if case_path.exists()
+        else None
+    )
+    if case is None or case["status"] != "run":
+        result["status"] = "skipped"
+        result["reason"] = [
+            "the case was skipped" if case else "the case left no result behind"
+        ]
+        record(args.result, result)
+        print(f"skipped: {result['reason'][0]}")
+        return SKIP_RETURN_CODE
+    if case.get("problems"):
+        print(
+            "error: the case itself failed; there is nothing to compare",
+            file=sys.stderr,
+        )
+        return 1
+
+    work = Path(args.work)
+    parameters = ParameterFile((work / "parameters.par").read_text(encoding="utf-8"))
+    initial = easimodel.load(
+        work / parameters.get("IniCondition", "filename").strip("'\"")
+    )
+    manifest = json.loads(Path(args.mesh_manifest).read_text(encoding="utf-8"))
+    length = float(manifest["spec"]["size"][0])
+
+    def state(x):
+        return easimodel.evaluate_at(initial, (x, 0.0, 0.0))
+
+    prefix = Path(parameters.get("Output", "OutputFile") or "output/out")
+    paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
+    if not paths:
+        raise SystemExit("the case wrote no receivers")
+    receivers = []
+    for path in paths:
+        names, rows = read_receiver(path)
+        rows = np.array(rows)
+        header = read_receiver_header(path)
+        receivers.append((path, names, rows, float(header["x1"][0])))
+    sampled = [(x, rows[:, names.index("Time")]) for _, names, rows, x in receivers]
+    if args.reference == "column":
+        scales, alpha, expectations = _damage_column(
+            work, parameters, state, length, sampled, args.points
+        )
+    else:
+        scales, alpha, expectations = _damage_plane_wave(
+            work, parameters, state, length, sampled
+        )
+
+    worst = {"strain": 0.0, "velocity": 0.0, "passive": 0.0, "alpha": 0.0}
+    for (_, names, rows, _), expected in zip(receivers, expectations):
+        for index, name in enumerate(damagewave.ACTIVE):
+            kind = "strain" if index < 3 else "velocity"
+            for column in columns_of(names, name):
+                worst[kind] = _larger(
+                    worst[kind],
+                    float(np.max(np.abs(rows[:, column] - expected[:, index])))
+                    / scales[kind],
+                )
+        for name in damagewave.PASSIVE:
+            for column in columns_of(names, name):
+                worst["passive"] = _larger(
+                    worst["passive"],
+                    float(np.max(np.abs(rows[:, column]))) / scales["strain"],
+                )
+        for column in columns_of(names, "alpha"):
+            worst["alpha"] = _larger(
+                worst["alpha"], float(np.max(np.abs(rows[:, column] - alpha)))
+            )
+
+    capabilities = case["capabilities"]
+    key = "{}/{}/o{}/{}".format(
+        args.name,
+        capabilities["equations"],
+        capabilities["order"],
+        capabilities["precision"],
+    )
+    problems = judge_deviations(args.thresholds, key, worst, args.record)
+    result["configuration"] = key
+    result["status"] = "run"
+    result["deviations"] = worst
+    result["problems"] = problems
+    record(args.result, result)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 def _command_plastic(args):
     """Hold a Drucker-Prager material against its exact plastic relaxation:
     a uniform state beyond the yield, in any solid (see plastic_relaxation), or
@@ -4925,8 +5355,10 @@ def _command_two_waves(args):
     pressure of a fluid, is Z (g - f). The state is one of polynomials in x, the
     stresses along the plane are half of s_xx, and all else is zero. Solids that
     match in the speed and the impedance of the shear waves as well carry such
-    pairs in v2 and s_xy and in v3 and s_xz, where the state has them. What the
-    fluid in the pores of a medium does is not compared."""
+    pairs in v2 and s_xy and in v3 and s_xz, where the state has them. A damaged
+    solid records its strain, eps_xx = s_xx / (Z c), and half of a shear stress
+    over that of the shear waves, and a damage and a breakage, which stay zero.
+    What the fluid in the pores of a medium does is not compared."""
     import numpy as np
 
     result = {"name": f"exact-{args.name}"}
@@ -4950,13 +5382,15 @@ def _command_two_waves(args):
     paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
     if not paths:
         raise SystemExit("the case wrote no receivers")
+    zero = ("v2", "v3", "s_xy", "s_yz", "s_xz", "eps_yy", "eps_zz", "eps_xy")
+    zero += ("eps_yz", "eps_xz", "alpha", "breakage")
     deviations = {}
-    scales = {"velocity": 0.0, "stress": 0.0}
+    scales = {"v": 0.0, "s": 0.0, "e": 0.0}
     for path in paths:
         names, rows = read_receiver(path)
         rows = np.array(rows)
         x = float(read_receiver_header(path)["x1"][0])
-        exact = dict.fromkeys(("v2", "v3", "s_xy", "s_yz", "s_xz"), 0.0)
+        exact = dict.fromkeys(zero, 0.0)
         for velocity, stress, speed, impedance in waves:
             sum_of_both = np.poly1d(state[velocity])
             difference = np.poly1d(state[stress]) / impedance
@@ -4965,22 +5399,30 @@ def _command_two_waves(args):
             backward = ((sum_of_both + difference) / 2.0)(x + way)
             exact[velocity] = forward + backward
             exact[stress] = impedance * (backward - forward)
-            scales["velocity"] = max(
-                scales["velocity"], np.max(np.abs(exact[velocity]))
+            strain = exact[stress] / (impedance * speed)
+            exact[stress.replace("s_", "eps_")] = (
+                strain if stress == "s_xx" else strain / 2.0
             )
-            scales["stress"] = max(scales["stress"], np.max(np.abs(exact[stress])))
+            for kind, values in (
+                ("v", exact[velocity]),
+                ("s", exact[stress]),
+                ("e", strain),
+            ):
+                scales[kind] = max(scales[kind], np.max(np.abs(values)))
         exact["s_yy"] = exact["s_zz"] = exact["s_xx"] / 2.0
         exact["pprime"] = exact["s_xx"]
         for column, name in enumerate(map(quantity_of, names)):
             if name in exact:
                 deviation = np.max(np.abs(rows[:, column] - exact[name]))
                 deviations[name] = _larger(deviations.get(name, 0.0), float(deviation))
+    # relative to the largest of its kind, the damage and the breakage to one
+    scales["p"] = scales["s"]
     deviations = {
-        name: float(value / scales["velocity" if name.startswith("v") else "stress"])
+        name: float(value / scales.get(name[0], 1.0))
         for name, value in deviations.items()
     }
     print(
-        "deviations from the two waves, relative to the largest velocity and stress: "
+        "deviations from the two waves, relative to the largest velocity, stress and strain: "
         + ", ".join(f"{name}={value:.3g}" for name, value in deviations.items())
     )
     problems = [
@@ -5007,6 +5449,8 @@ STORED_ENERGIES = (
     "anelastic_potential_energy",
     "poroelastic_kinetic_energy",
     "poroelastic_strain_energy",
+    "damage_kinetic_energy",
+    "damage_free_energy",
 )
 
 
@@ -5086,7 +5530,9 @@ def _command_steady(args):
     """Hold the receivers of a case to the initial state, which is a steady one:
     no quantity may change by more than the tolerance, relative to the largest
     velocity, or for a stress or a pressure, to the largest one, or to what the
-    impedance makes of that velocity where this is larger."""
+    impedance makes of that velocity where this is larger. The strain of a
+    damaged solid takes the largest velocity over the wave speed instead, its
+    damage and its breakage are compared as they are."""
     import numpy as np
 
     result = {"name": f"exact-{args.name}"}
@@ -5100,8 +5546,16 @@ def _command_steady(args):
     paths = sorted((work / prefix.parent).glob(f"{prefix.name}-receiver-*.dat"))
     if not paths:
         raise SystemExit("the case wrote no receivers")
+
+    def kind_of(name):
+        if name in ("alpha", "breakage"):
+            return "damage"
+        if name.startswith("eps"):
+            return "strain"
+        return "velocity" if name.startswith("v") else "stress"
+
     changes = {}
-    largest = {"velocity": 0.0, "stress": 0.0}
+    largest = {"velocity": 0.0, "stress": 0.0, "strain": 0.0}
     for path in paths:
         names, rows = read_receiver(path)
         rows = np.array(rows)
@@ -5110,17 +5564,20 @@ def _command_steady(args):
         for column, name in enumerate(map(quantity_of, names)):
             if name == "Time":
                 continue
-            kind = "velocity" if name.startswith("v") else "stress"
-            largest[kind] = max(largest[kind], float(np.max(np.abs(rows[:, column]))))
+            kind = kind_of(name)
+            if kind in largest:
+                largest[kind] = max(
+                    largest[kind], float(np.max(np.abs(rows[:, column])))
+                )
             change = np.max(np.abs(rows[:, column] - rows[0, column]))
             changes[name] = _larger(changes.get(name, 0.0), float(change))
     largest["stress"] = max(largest["stress"], args.impedance * largest["velocity"])
+    largest["strain"] = max(largest["strain"], largest["velocity"] / args.speed)
     changes = {
-        name: value / largest["velocity" if name.startswith("v") else "stress"]
-        for name, value in changes.items()
+        name: value / largest.get(kind_of(name), 1.0) for name, value in changes.items()
     }
     print(
-        "changes of the steady state, relative to the largest velocity and stress: "
+        "changes of the steady state, relative to the largest velocity, stress and strain: "
         + ", ".join(f"{name}={value:.3g}" for name, value in changes.items())
     )
     problems = [
@@ -5138,16 +5595,17 @@ def _command_steady(args):
 
 
 def receiver_deviations(work, prefix, fields_at):
-    """The largest differences of the stresses and of the velocities at the volume
-    receivers of a case from its exact solution, each relative to the largest one
-    of the exact solution there. `fields_at` maps a point and times to the exact
-    quantities by their names; others are not compared."""
+    """The largest differences of the stresses, of the velocities and of the strains
+    (which damaged cells have in place of stresses) at the volume receivers of a
+    case from its exact solution, each relative to the largest one of the exact
+    solution there. `fields_at` maps a point and times to the exact quantities by
+    their names; others are not compared."""
     import numpy as np
 
     paths = sorted(work.glob(f"{prefix}-receiver-*.dat"))
     if not paths:
         raise SystemExit("the case wrote no receivers")
-    largest = {"stress": 0.0, "velocity": 0.0}
+    largest = {"stress": 0.0, "velocity": 0.0, "strain": 0.0}
     deviations = dict(largest)
     for path in paths:
         names, rows = read_receiver(path)
@@ -5158,11 +5616,15 @@ def receiver_deviations(work, prefix, fields_at):
         for column, name in enumerate(map(quantity_of, names)):
             if name not in fields:
                 continue
-            kind = "velocity" if name.startswith("v") else "stress"
+            kind = {"v": "velocity", "e": "strain"}.get(name[0], "stress")
             difference = float(np.max(np.abs(rows[:, column] - fields[name])))
             deviations[kind] = _larger(deviations[kind], difference)
             largest[kind] = max(largest[kind], float(np.max(np.abs(fields[name]))))
-    return {kind: value / largest[kind] for kind, value in deviations.items()}
+    return {
+        kind: value / largest[kind]
+        for kind, value in deviations.items()
+        if largest[kind] > 0.0
+    }
 
 
 def judge_solution(args, result, capabilities, deviations):
@@ -5186,7 +5648,8 @@ def judge_solution(args, result, capabilities, deviations):
 def _command_ring(args):
     """Hold a case on a ring of two media, which starts in the state that --ring
     writes for the run, against its exact oscillation (see ring.py): the stress and
-    the velocity at the receivers, relative to the largest of either there."""
+    the velocity at the receivers, and the strain of damaged cells, relative to the
+    largest of each there."""
     import ring
 
     result = {"name": f"exact-{args.name}"}
@@ -5202,9 +5665,13 @@ def _command_ring(args):
     def fields_at(point, times):
         velocity, stress = exact.fields(point, times)
         fields = dict(zip(("v1", "v2", "v3"), velocity))
-        for first, one in enumerate("xyz"):
-            for second, other in enumerate("xyz"):
-                fields[f"s_{one}{other}"] = stress[first, second]
+        tensors = {"s": stress}
+        if not exact.layers[exact.side_of(point)].fluid:
+            tensors["eps"] = exact.strain(point, stress)
+        for tensor, values in tensors.items():
+            for first, one in enumerate("xyz"):
+                for second, other in enumerate("xyz"):
+                    fields[f"{tensor}_{one}{other}"] = values[first, second]
         # of a fluid, which has no other stress
         return fields | {"pprime": stress[0, 0]}
 
@@ -6005,6 +6472,18 @@ def integration_weights(count):
     return np.linalg.solve(nodes[None, :] ** powers[:, None], 1.0 / (powers + 1.0))
 
 
+def kind_of_unknown(quantity):
+    """What scale an unknown has: that of the velocities, of the stresses, or, in a
+    damaged solid, of its strain or of the damage, a number between 0 and 1."""
+    if quantity.startswith("v"):
+        return "velocity"
+    if quantity.startswith("eps_"):
+        return "strain"
+    if quantity in ("alpha", "breakage"):
+        return "damage"
+    return "stress"
+
+
 def expected_outputs(names, samples, step, substeps, global_steps):
     """What the outputs of the wave field and of the free surface hold at the
     receivers, by the name of the field: its values at the start of every time
@@ -6013,9 +6492,10 @@ def expected_outputs(names, samples, step, substeps, global_steps):
     `samples` are those of the receivers (by receiver, sample and column),
     `substeps` of them per time step, whose first one is at its start. That
     is all there is to the unknowns and to the rotation, which the receivers
-    record as well. The outputs int-* and eps* integrate the unknowns, and the
-    strain rate, by adding up their values at the end of every time step times
-    the time step, and the displacements integrate the velocities exactly, as
+    record as well. The outputs int-* and epsxx to epsxz (not the unknowns eps_xx
+    to eps_xz of a damaged solid) integrate the unknowns, and the strain rate, by
+    adding up their values at the end of every time step times the time step, and
+    the displacements integrate the velocities exactly, as
     their expansion within the time step is a polynomial in time. With time
     steps of their own (not `global_steps`), the cells add up others, and both
     are integrated by the trapezoidal rule."""
@@ -6042,12 +6522,12 @@ def expected_outputs(names, samples, step, substeps, global_steps):
         quantity, _, simulation = label.rstrip("]").partition("[")
         # the outputs count the fused simulations from one, the receivers from zero
         suffix = f"-{int(simulation) + 1}" if simulation else ""
-        if quantity.startswith("eps"):
-            fields[f"{quantity}{suffix}"] = ("strain", added[:, :, column])
+        if quantity.startswith("eps") and not quantity.startswith("eps_"):
+            fields[f"{quantity}{suffix}"] = ("added-strain", added[:, :, column])
         elif quantity.startswith("rot"):
             fields[f"{quantity}{suffix}"] = ("rotation", starts[:, :, column])
         elif quantity != "Time":
-            kind = "velocity" if quantity.startswith("v") else "stress"
+            kind = kind_of_unknown(quantity)
             fields[f"{quantity}{suffix}"] = (kind, starts[:, :, column])
             fields[f"int-{quantity}{suffix}"] = (f"int-{kind}", added[:, :, column])
             if quantity in ("v1", "v2", "v3"):
@@ -6495,8 +6975,8 @@ def main(argv=None):
         "--at-most",
         action="append",
         default=[],
-        metavar="COLUMN:BOUND",
-        help="insist that no value of the column exceeds the bound in size",
+        metavar="COLUMN[|COLUMN...]:BOUND[:SINGLE]",
+        help="insist that no value of the columns exceeds the bound in size",
     )
     run.add_argument(
         "--thresholds", help="judge the analytical error against this table"
@@ -6607,6 +7087,13 @@ def main(argv=None):
         default=[],
         metavar="COLUMN",
         help="compare this column with the opposite sign of the candidate; repeatable",
+    )
+    compare.add_argument(
+        "--column",
+        action="append",
+        default=[],
+        metavar="QUANTITY",
+        help="compare this quantity alone, by its name in both runs; repeatable",
     )
     compare.add_argument(
         "--scale",
@@ -6762,6 +7249,62 @@ def main(argv=None):
     )
     plastic.set_defaults(func=_command_plastic)
 
+    damage = commands.add_parser(
+        "damagewave",
+        help="hold a plane wave through a pre-strained damaged solid against the waves "
+        "of the tangent of its stress",
+    )
+    damage.add_argument("--name", required=True)
+    damage.add_argument("--case-result", required=True)
+    damage.add_argument("--work", required=True)
+    damage.add_argument("--mesh-manifest", required=True)
+    damage.add_argument("--result")
+    damage.add_argument("--thresholds", required=True)
+    damage.add_argument(
+        "--reference",
+        choices=("plane", "column"),
+        default="plane",
+        help="the waves of a uniform solid (plane), or a column along x of a solid "
+        "that varies along x, by Fourier collocation (column)",
+    )
+    damage.add_argument(
+        "--points",
+        type=int,
+        default=256,
+        help="the points of the column of --reference column",
+    )
+    damage.add_argument(
+        "--record",
+        action="store_true",
+        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+    )
+    damage.set_defaults(func=_command_damagewave)
+
+    riemann = commands.add_parser(
+        "damageriemann",
+        help="hold Riemann problems of a damaged solid along x against finite volumes "
+        "on a fine grid",
+    )
+    riemann.add_argument("--name", required=True)
+    riemann.add_argument("--case-result", required=True)
+    riemann.add_argument("--work", required=True)
+    riemann.add_argument("--mesh-manifest", required=True)
+    riemann.add_argument("--result")
+    riemann.add_argument("--thresholds", required=True)
+    riemann.add_argument(
+        "--cells",
+        type=int,
+        default=4000,
+        help="the cells of the finite volumes of the reference along the column",
+    )
+    riemann.add_argument(
+        "--record",
+        action="store_true",
+        default=bool(os.environ.get("SEISSOL_RECORD_THRESHOLDS")),
+        help="print the deviations in a form that can be pasted into the table",
+    )
+    riemann.set_defaults(func=_command_damageriemann)
+
     two_waves = commands.add_parser(
         "two-waves",
         help="hold a state of polynomials in matching media against the two waves "
@@ -6820,6 +7363,9 @@ def main(argv=None):
     steady.add_argument("--name", required=True)
     steady.add_argument("--case-result", required=True)
     steady.add_argument("--work", required=True)
+    steady.add_argument(
+        "--speed", type=float, required=True, help="of waves in the media, about"
+    )
     steady.add_argument(
         "--impedance", type=float, required=True, help="of the media, about"
     )

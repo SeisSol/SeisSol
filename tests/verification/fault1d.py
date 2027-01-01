@@ -377,7 +377,8 @@ def medium_of(maps, group, attenuation=None, equations=None):
     more than one of them, for configurations of different media: `equations`
     names the one the group computes in, which reads its own parameters and
     leaves the others aside. Without it, the medium is what the file has the
-    parameters of, a porous one before an anisotropic one."""
+    parameters of, a porous one before an anisotropic one. A damaged solid is
+    taken in its elastic limit, the solid of its undamaged moduli."""
     values = dict(maps.get(None, {}))
     values.update(maps.get(group, {}))
     if equations is None:
@@ -385,6 +386,17 @@ def medium_of(maps, group, attenuation=None, equations=None):
     else:
         porous, anisotropic = equations == "poroelastic", equations == "anisotropic"
     try:
+        if equations == "damage":
+            strain = ("xx", "yy", "zz", "xy", "yz", "xz")
+            for name in ("Cd", *(f"eps_{pair}0" for pair in strain)):
+                if float(values[name]) != 0.0:
+                    raise Unsupported(
+                        "a damage that grows or an initial strain "
+                        f"({name}) has no exact solution here"
+                    )
+            medium = Medium.isotropic(values["rho"], values["mu0"], values["lambda0"])
+            medium.energy_names = ("damage_kinetic_energy", "damage_free_energy")
+            return medium
         if porous:
             porosity = Porosity(
                 values["rho"],

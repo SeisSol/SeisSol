@@ -28,10 +28,11 @@ besides what the waves do to them:
 
 The unknowns are the stress and the velocity, or the pressure and the velocity in a
 fluid, and with them the memory variables of an attenuating medium, and the pressure and
-the velocity of the fluid in a porous one. As all of them decay alike, the impedance of the
-medium stays what it is. So a wave that goes straight into the layer sends nothing back,
-however quickly the rate grows. A wave that enters at an angle does, and the less so the
-more gently the rate begins.
+the velocity of the fluid in a porous one. In a :doc:`damaged rock <damage>`, they are the
+velocity and the strain that the waves add to the initial one; its damage is no part of the
+waves, and stays. As all of them decay alike, the impedance of the medium stays what it is.
+So a wave that goes straight into the layer sends nothing back, however quickly the rate
+grows. A wave that enters at an angle does, and the less so the more gently the rate begins.
 
 The decay follows every timestep of a cell, by the factor :math:`\exp(-\sigma \Delta t)`.
 It takes energy out of a cell whatever the rate is, and needs no smaller timestep.

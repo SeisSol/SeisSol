@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A state in which every quantity varies along a direction that crosses the plane
+# of mat48, for the interaction cases with a damaged half, which has no planar
+# wave to start from. The solids and fluids read the stress or the pressure, a
+# damaged solid its strain, at a damage of 0.2.
+!Switch
+[v1, v2, v3, s_xx, s_yy, s_zz, s_xy, s_yz, s_xz, pprime, p, v1_f, v2_f, v3_f]: !AffineMap
+  matrix:
+    s: [0.01, 0.007, -0.004]
+  translation:
+    s: 0.0
+  components: !PolynomialMap
+    map:
+      v1: [2.0e-4, 1.0e-3, -3.0e-4]
+      v2: [-3.0e-4, 5.0e-4, 2.0e-4]
+      v3: [1.0e-4, -8.0e-4, 1.0e-4]
+      s_xx: [2.0e3, -1.1e4, 4.0e3]
+      s_yy: [-1.0e3, 6.0e3, 2.0e3]
+      s_zz: [3.0e3, 4.0e3, -3.0e3]
+      s_xy: [1.0e3, 3.0e3, -2.0e3]
+      s_yz: [-2.0e3, 2.0e3, 1.0e3]
+      s_xz: [2.0e3, -4.0e3, 1.0e3]
+      pprime: [1.0e3, -6.0e3, 1.0e3]
+      p: [-2.0e2, 1.0e3, 3.0e2]
+      v1_f: [1.0e-5, 4.0e-5, -2.0e-5]
+      v2_f: [-2.0e-5, 1.0e-5, 1.0e-5]
+      v3_f: [1.0e-5, -3.0e-5, 2.0e-5]
+[eps_xx, eps_yy, eps_zz, eps_xy, eps_yz, eps_xz]: !AffineMap
+  matrix:
+    s: [0.01, 0.007, -0.004]
+  translation:
+    s: 0.0
+  components: !PolynomialMap
+    map:
+      eps_xx: [2.0e-8, -1.1e-7, 4.0e-8]
+      eps_yy: [-1.0e-8, 6.0e-8, 2.0e-8]
+      eps_zz: [3.0e-8, 4.0e-8, -3.0e-8]
+      eps_xy: [1.0e-8, 3.0e-8, -2.0e-8]
+      eps_yz: [-2.0e-8, 2.0e-8, 1.0e-8]
+      eps_xz: [2.0e-8, -4.0e-8, 1.0e-8]
+[alpha, breakage]: !ConstantMap
+  map:
+    alpha: 0.2
+    breakage: 0.0

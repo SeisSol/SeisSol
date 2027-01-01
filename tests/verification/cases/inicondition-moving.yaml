@@ -8,7 +8,9 @@
 # A body under a pressure of 1 MPa that moves along a straight line: a state
 # that nothing changes, whatever the media in it, since the pressure of a
 # fluid, of the fluid in the pores of a solid and in the frame of a solid is
-# the same everywhere, and the fluid in the pores moves with the frame.
+# the same everywhere, and the fluid in the pores moves with the frame. A damaged
+# solid takes the strain of that pressure, -p / (3 lambda + 2 mu), in the moduli
+# of material-interaction-*.yaml, 3.24e10 Pa each.
 !ConstantMap
 map:
   s_xx: -1.0e6
@@ -25,3 +27,11 @@ map:
   v1_f: 0.0
   v2_f: 0.0
   v3_f: 0.0
+  eps_xx: -6.172839506172839e-6
+  eps_yy: -6.172839506172839e-6
+  eps_zz: -6.172839506172839e-6
+  eps_xy: 0.0
+  eps_yz: 0.0
+  eps_xz: 0.0
+  alpha: 0.0
+  breakage: 0.0

@@ -49,10 +49,16 @@ namespace seissol::kernels {
 
 namespace {
 
+/// Whether the canonical form of the family of the configuration `Cfg` has the quantities the
+/// setup of the faces takes it to have: those of the Riemann problem of its material, or for a
+/// damaged solid all that its cells transport.
 template <typename Cfg>
-constexpr bool CanonicalOfMaterial = !generated::ConfigBoundaryKernels<Cfg>::ToCanonicalHost ||
-                                     generated::ConfigBoundaryKernels<Cfg>::CanonicalQuantities ==
-                                         model::MaterialOf<Cfg>::RiemannMaterial::NumQuantities;
+constexpr bool CanonicalOfMaterial =
+    !generated::ConfigBoundaryKernels<Cfg>::ToCanonicalHost ||
+    generated::ConfigBoundaryKernels<Cfg>::CanonicalQuantities ==
+        (TransportsMoreThanState<Cfg>
+             ? tensor::I<Cfg>::Shape[1]
+             : model::RiemannQuantitiesOf<model::MaterialOf<Cfg>>::NumQuantities);
 
 } // namespace
 
@@ -84,7 +90,9 @@ bool weightAdjustedTowards(ConfigId cell, ConfigId neighbor) {
   }
   return dispatchConfig(cell, [&](auto cellCfg) {
     return dispatchConfig(neighbor, [&](auto neighborCfg) {
-      return TakesCorrector<decltype(cellCfg), decltype(neighborCfg)>;
+      using CellCfg = decltype(cellCfg);
+      // (the matrices of the faces of a damaged solid have its density in them)
+      return WeightAdjustable<CellCfg> && TakesCorrector<CellCfg, decltype(neighborCfg)>;
     });
   });
 }
@@ -120,6 +128,14 @@ bool traceCompatible(ConfigId cell, ConfigId neighbor) {
     return table;
   }();
   return Compatible[cell * builtConfigCount() + neighbor];
+}
+
+bool convertible(ConfigId cell, ConfigId neighbor) {
+  return dispatchConfig(cell, [&](auto cellCfg) {
+    return dispatchConfig(neighbor, [&](auto neighborCfg) {
+      return Convertible<decltype(cellCfg), decltype(neighborCfg)>;
+    });
+  });
 }
 
 bool deviceConvertible(ConfigId cell, ConfigId neighbor) {
@@ -180,6 +196,7 @@ template <typename Cfg>
 void ConfigBoundary<Cfg>::setIntervals(double timestep,
                                        double subTimeStart,
                                        double neighborTimestep) {
+  interval_ = timestep;
   for (ConfigId config = 0; config < neighbors_.size(); ++config) {
     if (neighbors_[config].has_value()) {
       dispatchConfig(config, [&](auto neighborCfg) {
@@ -217,6 +234,7 @@ void ConfigBoundary<Cfg>::computeNeighborTraces(
         computeNeighborTrace<NeighborCfg>(cellInformation,
                                           face,
                                           neighbor,
+                                          interval_,
                                           coupling[face],
                                           faceNeighbors[face],
                                           traceBuffers[face]);
@@ -238,13 +256,14 @@ template <typename NeighborCfg>
 void ConfigBoundary<Cfg>::computeNeighborTrace(const CellLocalInformation& cellInformation,
                                                std::size_t face,
                                                const Neighbor& neighbor,
+                                               double interval,
                                                const real* coupling,
                                                const void* faceNeighbor,
                                                real* traceBuffer) {
   using NeighborReal = Real<NeighborCfg>;
   if constexpr (!Convertible<Cfg, NeighborCfg>) {
-    // checkConfigBoundaries admits only the faces between the configurations that fuse the same
-    // number of simulations
+    // checkConfigBoundaries admits only the faces between the configurations that convert into
+    // each other
     logError() << "No conversion from the configuration"
                << configName(configValue(configIdOf<NeighborCfg>())) << "into"
                << configName(configValue(configIdOf<Cfg>())) << "was generated.";
@@ -264,7 +283,7 @@ void ConfigBoundary<Cfg>::computeNeighborTrace(const CellLocalInformation& cellI
       time.evaluateTrace(coeffs, static_cast<const NeighborReal*>(faceNeighbor), buffer);
       trace = buffer;
     }
-    convertNeighborTrace<Cfg, NeighborCfg>(trace, traceBuffer, coupling);
+    convertNeighborTrace<Cfg, NeighborCfg>(trace, traceBuffer, coupling, interval);
   }
 }
 
@@ -344,6 +363,7 @@ void ConfigBoundary<Cfg>::computeBatchedNeighborTraces(
           auto* coupling = entry.get<real*>(inner_keys::Wp::Id::Coupling);
           krnl.coupling(family) = const_cast<const real**>(coupling->getDeviceDataPtr());
           krnl.faceTraceNeighbor = traces->getDeviceDataPtr();
+          setInterval(krnl, interval_);
         }
         executeBatched(krnl, traces->getSize(), runtime, family);
       }

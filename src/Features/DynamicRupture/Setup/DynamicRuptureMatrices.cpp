@@ -9,6 +9,7 @@
 
 #include "DynamicRuptureMatrices.h"
 
+#include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
@@ -22,6 +23,7 @@
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
+#include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/LtsSetup.h"
 #include "Core/Memory/Tree/Backmap.h"
@@ -45,9 +47,14 @@
 #include "WavePropagation/Physics/Impedance.h"      // IWYU pragma: keep
 #include "WavePropagation/Physics/ImpedanceBase.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Physics/damage/FaultImpedance.h"
+#include "WavePropagation/Setup/BackgroundTrace.h"
 #include "WavePropagation/Setup/MaterialParameterDB.h"
 #include "WavePropagation/Setup/MaterialPoints.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/MaterialOperators.h"
+#include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <Eigen/Core>
@@ -71,15 +78,18 @@ namespace {
 
 /**
  * A fault face of the configuration `Cfg` as its two sides lift from it, at each of its points
- * where it may be curved, and once for the face otherwise: the rotation of a material into the
- * coordinates of the fault, that of a trace into them (transposed, as DRGodunovData::dataTinvT) and
- * back out of them (as kernels::FaultFluxLayout), the scale each side lifts with -- the surface
- * Jacobian, over the Jacobian determinant of the cell of that side at the point unless that cell is
- * weight-adjusted (its weight carries it, see CurvedCell::setWeightScale), with the sign of the
- * side -- and the doubled area of the face.
+ * where it may be curved, and once for the face otherwise: the axes of the coordinates of the
+ * fault, the rotation of a material into these coordinates, that of what a cell transports into
+ * them (transposed, as DRGodunovData::dataTinvT) and the one back out of them (as
+ * kernels::FaultFluxLayout), the scale each side lifts with -- the surface Jacobian, over the
+ * Jacobian determinant of the cell of that side at the point unless that cell is weighed with it
+ * after its faces have lifted (a weight-adjusted one, see CurvedCell::setWeightScale, and a damaged
+ * one that may be curved, CurvedParameters), with the sign of the side -- and the doubled area of
+ * the face.
  */
 template <typename Cfg>
 struct FaultFace {
+  std::vector<seissol::geometry::FaultFrame> frames;
   FaultBondMatrices<Cfg> bond;
   std::vector<Real<Cfg>> rotationIntoFault;
   std::vector<Real<Cfg>> rotationOutOfFault;
@@ -88,6 +98,13 @@ struct FaultFace {
   /// only where the face may be curved
   std::array<double, seissol::dr::misc::NumBoundaryGaussPoints<Cfg>> surfaceJacobians{};
   double doubledSurfaceArea{};
+
+  /// The axes at the point `paddedPoint` of the arrays of the face; the padding takes those of the
+  /// first point.
+  [[nodiscard]] const seissol::geometry::FaultFrame& frameAt(std::size_t paddedPoint) const {
+    const auto point = seissol::dr::quadraturePointOf<Cfg>(paddedPoint).value_or(0);
+    return frames[MayBeCurved<Cfg> ? point : 0];
+  }
 };
 
 /**
@@ -161,6 +178,39 @@ FaultBondMatrices<Cfg> faultBondMatrices(const seissol::geometry::MeshReader& me
   return bond;
 }
 
+/// Writes TinvT, the transpose of `matTinv`. Through the view rather than through a kernel, because
+/// TinvT is stored in whichever layout the projections read it from -- packed to its sparsity
+/// pattern where the build can take a packed operand -- and a packed destination is not something
+/// the generated copy can write. forall visits the entries the view actually stores, so the same
+/// line fills a dense and a packed TinvT, and the entries a packed one leaves out are the ones the
+/// rotation has no value for anyway.
+template <typename Cfg, typename ViewT>
+void transposeInverseRotation(const ViewT& matTinv, Real<Cfg>* dataTinvT) {
+  init::TinvT<Cfg>::view::create(dataTinvT).forall(
+      [&matTinv](const auto* entry, auto& value) { value = matTinv(entry[1], entry[0]); });
+}
+
+/// Writes TinvT of the plane fault face `fault` of the configuration `Cfg`, which rotates what a
+/// cell transports into the coordinates of the fault: the state, whose inverse rotation the face
+/// has (`matTinv`), where the flux of the solver is linear; the groups of what it transports,
+/// rotated one by one, where it transports more than its state.
+template <typename Cfg, typename ViewT>
+void writeFaultRotation(const Fault& fault, const ViewT& matTinv, Real<Cfg>* dataTinvT) {
+  if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+    alignas(Alignment) Real<Cfg> transportTinvData[tensor::transportTinv<Cfg>::size()]{};
+    auto transportTinv = init::transportTinv<Cfg>::view::create(transportTinvData);
+    seissol::model::detail::writeRotationBlocks<true>(
+        seissol::model::MaterialOf<Cfg>::TransportGroups,
+        fault.normal,
+        fault.tangent1,
+        fault.tangent2,
+        transportTinv);
+    transposeInverseRotation<Cfg>(transportTinv, dataTinvT);
+  } else {
+    transposeInverseRotation<Cfg>(matTinv, dataTinvT);
+  }
+}
+
 /// Sets the rotations, the scales and the areas of the fault face `meshFace`, which may be curved.
 template <typename Cfg>
 void setCurvedFace(FaultFace<Cfg>& face,
@@ -170,7 +220,8 @@ void setCurvedFace(FaultFace<Cfg>& face,
   using real = Real<Cfg>;
   constexpr auto NumBoundaryGaussPoints = seissol::dr::misc::NumBoundaryGaussPoints<Cfg>;
   const auto& fault = meshReader.getFault()[meshFace];
-  const auto frames = seissol::dr::faultFramesAtPoints<Cfg>(meshFace, meshReader);
+  face.frames = seissol::dr::faultFramesAtPoints<Cfg>(meshFace, meshReader);
+  const auto& frames = face.frames;
 
   std::vector<std::array<real, tensor::T<Cfg>::size()>> rotations(frames.size());
   std::vector<std::array<real, tensor::Tinv<Cfg>::size()>> inverses(frames.size());
@@ -181,10 +232,34 @@ void setCurvedFace(FaultFace<Cfg>& face,
         frames[point].normal, frames[point].tangent1, frames[point].tangent2, matT, matTinv);
   }
   face.rotationIntoFault.resize(tensor::TinvTPoints<Cfg>::size());
-  init::TinvTPoints<Cfg>::view::create(face.rotationIntoFault.data())
-      .forall([&](const auto* entry, auto& value) {
-        value = init::Tinv<Cfg>::view::create(inverses[entry[0]].data())(entry[2], entry[1]);
-      });
+  if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+    // what the cell transports, group by group, in the frame of each point (as writeFaultRotation
+    // does for the face)
+    std::vector<std::array<real, tensor::transportTinv<Cfg>::size()>> transported(frames.size());
+    const auto coordinates = [](const auto& vector) -> CoordinateT {
+      return {vector(0), vector(1), vector(2)};
+    };
+    for (std::size_t point = 0; point < frames.size(); ++point) {
+      transported[point].fill(0);
+      auto view = init::transportTinv<Cfg>::view::create(transported[point].data());
+      seissol::model::detail::writeRotationBlocks<true>(
+          seissol::model::MaterialOf<Cfg>::TransportGroups,
+          coordinates(frames[point].normal),
+          coordinates(frames[point].tangent1),
+          coordinates(frames[point].tangent2),
+          view);
+    }
+    init::TinvTPoints<Cfg>::view::create(face.rotationIntoFault.data())
+        .forall([&](const auto* entry, auto& value) {
+          value = init::transportTinv<Cfg>::view::create(transported[entry[0]].data())(entry[2],
+                                                                                       entry[1]);
+        });
+  } else {
+    init::TinvTPoints<Cfg>::view::create(face.rotationIntoFault.data())
+        .forall([&](const auto* entry, auto& value) {
+          value = init::Tinv<Cfg>::view::create(inverses[entry[0]].data())(entry[2], entry[1]);
+        });
+  }
   face.rotationOutOfFault.resize(tensor::TPoints<Cfg>::size());
   init::TPoints<Cfg>::view::create(face.rotationOutOfFault.data())
       .forall([&](const auto* entry, auto& value) {
@@ -222,7 +297,7 @@ void setCurvedFace(FaultFace<Cfg>& face,
          fault.side,
          seissol::geometry::FaceOrientation::Local,
          -1.0,
-         weightAdjusted[0],
+         CurvedParameters<Cfg> || weightAdjusted[0],
          face.scales[0]);
   const auto minusOrientation = fault.neighborElement.hasValue()
                                     ? static_cast<seissol::geometry::FaceOrientation>(
@@ -233,7 +308,7 @@ void setCurvedFace(FaultFace<Cfg>& face,
          fault.neighborSide,
          minusOrientation,
          1.0,
-         weightAdjusted[1],
+         CurvedParameters<Cfg> || weightAdjusted[1],
          face.scales[1]);
 }
 
@@ -261,6 +336,12 @@ void setPlaneFace(FaultFace<Cfg>& face,
                   const seissol::geometry::MeshReader& meshReader,
                   std::size_t meshFace) {
   const auto& fault = meshReader.getFault()[meshFace];
+  const auto toEigen = [](const CoordinateT& vector) {
+    return Eigen::Vector3d(vector[0], vector[1], vector[2]);
+  };
+  face.frames.push_back(seissol::geometry::FaultFrame{.normal = toEigen(fault.normal),
+                                                      .tangent1 = toEigen(fault.tangent1),
+                                                      .tangent2 = toEigen(fault.tangent2)});
 
   std::vector<Real<Cfg>> inverse(tensor::Tinv<Cfg>::size());
   face.rotationOutOfFault.resize(tensor::T<Cfg>::size());
@@ -269,15 +350,8 @@ void setPlaneFace(FaultFace<Cfg>& face,
   seissol::model::getFaceRotationMatrix<Cfg>(
       fault.normal, fault.tangent1, fault.tangent2, matT, matTinv);
 
-  // The transpose of matTinv. Through the view rather than through a kernel, because TinvT is
-  // stored in whichever layout the projections read it from -- packed to its sparsity pattern where
-  // the build can take a packed operand -- and a packed destination is not something the generated
-  // copy can write. forall visits the entries the view actually stores, so the same line fills a
-  // dense and a packed TinvT, and the entries a packed one leaves out are the ones the rotation has
-  // no value for anyway.
   face.rotationIntoFault.resize(tensor::TinvT<Cfg>::size());
-  init::TinvT<Cfg>::view::create(face.rotationIntoFault.data())
-      .forall([&](const auto* entry, auto& value) { value = matTinv(entry[1], entry[0]); });
+  writeFaultRotation<Cfg>(fault, matTinv, face.rotationIntoFault.data());
 
   const auto [plusArea, plusVolume] = surfaceAreaAndVolume(meshReader, fault.element, fault.side);
   const auto [minusArea, minusVolume] =
@@ -295,7 +369,7 @@ FaultFace<Cfg> faultFaceOf(const seissol::geometry::MeshReader& meshReader,
                            const std::array<bool, 2>& weightAdjusted) {
   FaultFace<Cfg> face;
   face.bond = faultBondMatrices<Cfg>(meshReader, meshFace);
-  if constexpr (Curvilinear<Cfg>) {
+  if constexpr (MayBeCurved<Cfg>) {
     setCurvedFace<Cfg>(face, meshReader, meshFace, weightAdjusted);
   } else {
     setPlaneFace<Cfg>(face, meshReader, meshFace);
@@ -309,7 +383,7 @@ template <typename Cfg>
 void setGodunovData(DRGodunovData<Cfg>& godunovData, const FaultFace<Cfg>& face) {
   std::copy(face.rotationIntoFault.begin(), face.rotationIntoFault.end(), godunovData.dataTinvT);
   godunovData.doubledSurfaceArea = face.doubledSurfaceArea;
-  if constexpr (Curvilinear<Cfg>) {
+  if constexpr (MayBeCurved<Cfg>) {
     std::copy(
         face.surfaceJacobians.begin(), face.surfaceJacobians.end(), godunovData.surfaceJacobians);
   }
@@ -322,7 +396,7 @@ void setGodunovData(DRGodunovData<Cfg>& godunovData, const FaultFace<Cfg>& face)
  * traction does there to the stress components outside of the Riemann problem (see
  * model::ImpedanceCompute).
  */
-template <typename Cfg, bool Full = seissol::dr::CoupledImpedance<Cfg>>
+template <typename Cfg, bool Full = seissol::dr::FullFaultImpedance<Cfg>>
 struct FaultMedium {
   seissol::model::IsotropicWaveSpeeds speeds{};
 };
@@ -341,32 +415,37 @@ struct FaultMedium<Cfg, true> {
  *
  * It may be the material of another configuration, whose Riemann problem has less to it. A solid
  * without a fluid then seals the face to that of the other side: no pressure drives a flux through
- * it, i.e. the row and the column of the fluid of its admittance are zero.
+ * it, i.e. the row and the column of the fluid of its admittance are zero. A damaged solid is the
+ * one of its undamaged moduli.
  */
 template <typename Cfg, typename MaterialT>
 FaultMedium<Cfg> faultMedium(const MaterialT& material, const std::array<double, 36>& bond) {
-  FaultMedium<Cfg> medium;
-  medium.speeds = seissol::model::IsotropicWaveSpeeds{.density = material.getDensity(),
-                                                      .pWaveVelocity = material.getPWaveSpeed(),
-                                                      .sWaveVelocity = material.getSWaveSpeed()};
-  if constexpr (seissol::dr::CoupledImpedance<Cfg>) {
-    using Impedance = seissol::model::ImpedanceCompute<MaterialT>;
-    static_assert(Impedance::Dim <= FaultMedium<Cfg>::Impedance::Dim);
-    typename Impedance::LateralMatrix lateralStress = Impedance::LateralMatrix::Zero();
-    const auto admittance = seissol::model::computeAdmittance(
-        seissol::model::getRotatedMaterialCoefficients(bond, material), &lateralStress);
-    medium.admittance.setZero();
-    medium.admittance.template topLeftCorner<Impedance::Dim, Impedance::Dim>() = admittance;
-    medium.lateralStress.setZero();
-    medium.lateralStress.template leftCols<Impedance::Dim>() = lateralStress;
+  if constexpr (std::is_same_v<MaterialT, seissol::model::DamageMaterial>) {
+    return faultMedium<Cfg>(material.undamagedSolid(), bond);
+  } else {
+    FaultMedium<Cfg> medium;
+    medium.speeds = seissol::model::IsotropicWaveSpeeds{.density = material.getDensity(),
+                                                        .pWaveVelocity = material.getPWaveSpeed(),
+                                                        .sWaveVelocity = material.getSWaveSpeed()};
+    if constexpr (seissol::dr::FullFaultImpedance<Cfg>) {
+      using Impedance = seissol::model::ImpedanceCompute<MaterialT>;
+      static_assert(Impedance::Dim <= FaultMedium<Cfg>::Impedance::Dim);
+      typename Impedance::LateralMatrix lateralStress = Impedance::LateralMatrix::Zero();
+      const auto admittance = seissol::model::computeAdmittance(
+          seissol::model::getRotatedMaterialCoefficients(bond, material), &lateralStress);
+      medium.admittance.setZero();
+      medium.admittance.template topLeftCorner<Impedance::Dim, Impedance::Dim>() = admittance;
+      medium.lateralStress.setZero();
+      medium.lateralStress.template leftCols<Impedance::Dim>() = lateralStress;
+    }
+    return medium;
   }
-  return medium;
 }
 
 /**
  * The "general" material case: impedance, eta and traction averaging matrices of a face whose
- * admittance is a full matrix (dr::CoupledImpedance, see model::FaultImpedance), from the media of
- * both sides at the point `point` of the face. The code generator gives the traction averaging
+ * admittance is a full matrix (dr::FullFaultImpedance, see model::FaultImpedance), from the media
+ * of both sides at the point `point` of the face. The code generator gives the traction averaging
  * matrices of these configurations the full pattern.
  */
 template <typename Cfg>
@@ -446,12 +525,16 @@ void setFullImpedance(std::size_t meshFace,
 }
 
 /// The traction averaging matrices of the point `point` of a fault face whose impedances are
-/// scalars: each side enters the traction of the interface with eta / Z of its own impedance.
+/// scalars: each side enters the traction of the interface with eta / Z of its own impedance. Their
+/// rows are the quantities of what a cell transports that the traction is in, which are the first
+/// of the state for a solver whose flux is linear (see dr::misc::TransportIndices); they have to
+/// match the sparsity pattern the code generator builds for tractionPlusMatrix.
 template <typename Cfg>
 void setIsotropicTractionAveraging(seissol::dr::ImpedanceMatrices<Cfg>& impedanceMatrices,
                                    std::size_t point,
                                    const seissol::model::IsotropicWaveSpeeds& plus,
                                    const seissol::model::IsotropicWaveSpeeds& minus) {
+  using QI = seissol::dr::misc::TransportIndices<Cfg>;
   auto tractionPlusMatrix =
       init::tractionPlusMatrix<Cfg>::view::create(impedanceMatrices.tractionPlus.at(point));
   auto tractionMinusMatrix =
@@ -464,14 +547,14 @@ void setIsotropicTractionAveraging(seissol::dr::ImpedanceMatrices<Cfg>& impedanc
   const double etaS = cZsP * cZsM / (cZsP + cZsM);
 
   tractionPlusMatrix.setZero();
-  tractionPlusMatrix(0, 0) = etaP / cZpP;
-  tractionPlusMatrix(3, 1) = etaS / cZsP;
-  tractionPlusMatrix(5, 2) = etaS / cZsP;
+  tractionPlusMatrix(QI::N, 0) = etaP / cZpP;
+  tractionPlusMatrix(QI::T1, 1) = etaS / cZsP;
+  tractionPlusMatrix(QI::T2, 2) = etaS / cZsP;
 
   tractionMinusMatrix.setZero();
-  tractionMinusMatrix(0, 0) = etaP / cZpM;
-  tractionMinusMatrix(3, 1) = etaS / cZsM;
-  tractionMinusMatrix(5, 2) = etaS / cZsM;
+  tractionMinusMatrix(QI::N, 0) = etaP / cZpM;
+  tractionMinusMatrix(QI::T1, 1) = etaS / cZsM;
+  tractionMinusMatrix(QI::T2, 2) = etaS / cZsM;
 }
 
 /**
@@ -569,9 +652,9 @@ class FaultSamples {
 };
 
 /// The sides of the fault faces whose material the configuration `config` takes at its points: both
-/// sides of its own faces, and those of its cells at the faces of another configuration (see
-/// FaultSides); by the configurations of the cells, each side once whatever the copies of the
-/// cells.
+/// sides of its own faces, and those of its cells on this rank at the faces of another
+/// configuration (see FaultSides); by the configurations of the cells, each side once whatever the
+/// copies of the cells.
 std::vector<std::vector<FaultSide>> sidesReadBy(ConfigId config,
                                                 DynamicRupture::Storage& drStorage,
                                                 FaultSides::Storage& faultSides) {
@@ -598,7 +681,7 @@ std::vector<std::vector<FaultSide>> sidesReadBy(ConfigId config,
     }
     const auto* sideInformation = layer.var<FaultSides::SideInformation>();
     for (std::size_t side = 0; side < layer.size(); ++side) {
-      if (sideInformation[side].copy == 0) {
+      if (sideInformation[side].copy == 0 && sideInformation[side].onThisRank) {
         sides.at(config).push_back(FaultSide{.meshFace = sideInformation[side].meshFace,
                                              .side = sideInformation[side].side});
       }
@@ -665,6 +748,23 @@ std::array<CellAtFault, 2> cellsAtFault(LTS::Storage& ltsStorage,
   }
   assert(own.timeDerivatives != nullptr && across.timeDerivatives != nullptr);
   return fromPlus ? std::array{own, across} : std::array{across, own};
+}
+
+/// Where the cells of the plus and of the minus side of the fault face `face` are, in the copy
+/// `copy` of the cells. One of them may be a ghost cell.
+std::array<StoragePosition, 2> positionsAtFault(LTS::Storage& ltsStorage,
+                                                const LTS::Backmap& backmap,
+                                                const Fault& face,
+                                                std::size_t copy) {
+  const auto across = [&](const StoragePosition& cell, std::int8_t side) {
+    return ltsStorage.lookup<LTS::SecondaryInformation>(cell).faceNeighbors[side];
+  };
+  if (face.element.hasValue()) {
+    const auto plus = backmap.get(face.element.value(), copy);
+    return {plus, across(plus, face.side)};
+  }
+  const auto minus = backmap.get(face.neighborElement.value(), copy);
+  return {across(minus, face.neighborSide), minus};
 }
 
 /// The materials of the cells of the plus and of the minus side of the fault face `face`, in the
@@ -808,6 +908,101 @@ std::vector<FaultMedium<Cfg>> mediumOfSide(ConfigId config,
   return medium;
 }
 
+/// What the solver of the cell at `position`, of the configuration `Cfg` and with the material
+/// `ofCell`, keeps of its material, into `localData`: where the cell transports more than its
+/// state, with it the outputs of the fault form what it transports. The cell may be a ghost cell.
+template <typename Cfg>
+void setSideLocalData(LTS::Storage& ltsStorage,
+                      const StoragePosition& position,
+                      const seissol::model::MaterialOf<Cfg>& ofCell,
+                      DynamicRupture::SideLocalData<Cfg>& localData) {
+  if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+    seissol::model::initializeSpecificLocalData<Cfg>(ofCell, 0.0, &localData);
+    if constexpr (NodalParameters<Cfg>) {
+      // and where the material varies inside a cell, the material at the points its step evaluates
+      // the response at, as its cell has it
+      using Setup =
+          seissol::model::SolverSetup<kernels::SolverOf<Cfg>, seissol::model::MaterialOf<Cfg>>;
+      Setup::initializeNodalParameters(ltsStorage.lookup<LTS::NodalMaterialData>(Cfg(), position),
+                                       &localData);
+    }
+  }
+}
+
+/// What the impedances of a fault face of the configuration `Cfg` need besides the state at its
+/// points, where they belong to them (dr::NodalImpedance), into `parameters`: from the material
+/// `plus` and `minus` of the two sides there. The strain a side carries before the first timestep
+/// is given in the coordinates of the mesh, and the friction law solves in those of the fault, in
+/// which the initial stress of the fault is given as well, so it is turned once, here.
+template <typename Cfg, typename MaterialT>
+void setNodalImpedance(seissol::dr::NodalImpedanceParameters<Cfg>& parameters,
+                       const FaultFace<Cfg>& face,
+                       const std::array<MaterialT, seissol::dr::ImpedancePoints<Cfg>>& plus,
+                       const std::array<MaterialT, seissol::dr::ImpedancePoints<Cfg>>& minus) {
+  static_assert(seissol::dr::NodalImpedanceParameters<Cfg>::Count ==
+                    seissol::dr::ImpedancePoints<Cfg>,
+                "the parameters of the impedance are read where the impedances are");
+  for (std::size_t point = 0; point < seissol::dr::ImpedancePoints<Cfg>; ++point) {
+    const auto& frame = face.frameAt(point);
+    seissol::model::damage::setNodalImpedanceParameters(plus[point],
+                                                        minus[point],
+                                                        frame.normal,
+                                                        frame.tangent1,
+                                                        frame.tangent2,
+                                                        parameters.values[point]);
+  }
+}
+
+/// The damaged solid on the side `side` of the fault face `meshFace` of the configuration `Cfg`,
+/// between two of them, at every point of it that carries an impedance of its own; as
+/// mediumOfSide().
+template <typename Cfg>
+std::array<seissol::model::MaterialOf<Cfg>, seissol::dr::ImpedancePoints<Cfg>>
+    damagedSolidOfSide(ConfigId config,
+                       const seissol::model::Material* ofCell,
+                       const FaultSamples<Cfg>& samples,
+                       std::size_t copy,
+                       std::size_t meshFace,
+                       std::size_t side) {
+  std::array<seissol::model::MaterialOf<Cfg>, seissol::dr::ImpedancePoints<Cfg>> atPoints;
+  dispatchConfig(config, [&](auto sideCfg) {
+    using SideCfg = decltype(sideCfg);
+    // (a face next to another medium computes in the configuration of that one, see faultConfig)
+    if constexpr (std::is_same_v<seissol::model::MaterialOf<Cfg>,
+                                 seissol::model::MaterialOf<SideCfg>>) {
+      atPoints = materialAtPoints<Cfg, SideCfg>(
+          materialAs<SideCfg>(ofCell), samples, copy, meshFace, side);
+    }
+  });
+  return atPoints;
+}
+
+/// The background stress of the side `side` of the fault face `face` of the configuration `Cfg`,
+/// the face `meshFace` of the mesh, into `background`, where the face takes it off what it reads of
+/// that side (kernels::TakesBackgroundOff); as mediumOfSide().
+template <typename Cfg>
+void setSideBackground(seissol::dr::SideBackground<Cfg>& background,
+                       const FaultFace<Cfg>& face,
+                       ConfigId config,
+                       const seissol::model::Material* ofCell,
+                       const FaultSamples<Cfg>& samples,
+                       std::size_t copy,
+                       std::size_t meshFace,
+                       std::size_t side) {
+  dispatchConfig(config, [&](auto sideCfg) {
+    using SideCfg = decltype(sideCfg);
+    if constexpr (kernels::TakesBackgroundOff<Cfg, SideCfg>) {
+      const auto atPoints = materialAtPoints<Cfg, SideCfg>(
+          materialAs<SideCfg>(ofCell), samples, copy, meshFace, side);
+      for (std::size_t point = 0; point < seissol::dr::ImpedancePoints<Cfg>; ++point) {
+        const auto& frame = face.frameAt(point);
+        background.values[point] = seissol::model::damage::inFaceFrame(
+            atPoints[point].backgroundStress(), frame.normal, frame.tangent1, frame.tangent2);
+      }
+    }
+  });
+}
+
 /**
  * The lift of the side `side` of the fault face `face` in the configuration `Cfg` of its cell, from
  * the material `atPoints` at the points of the face and that of the cell, `ofCell`.
@@ -836,13 +1031,29 @@ void setFaultLift(
                                ofCell,
                                face.bond,
                                weightAdjusted);
+  } else if constexpr (PointwiseFaultFlux<Cfg>) {
+    // a damaged cell that may be curved: the two scales of each point, with its rotation
+    setScaledPointwiseFaultFlux<Cfg>(
+        target, face.rotationOutOfFault.data(), face.scales[side], ofCell.getDensity());
   } else {
+    static_assert(!MayBeCurved<Cfg>, "one matrix per side lifts from a plane face");
     setMatrixFaultFlux<Cfg>(target,
                             face.rotationOutOfFault.data(),
                             face.scales[side][0],
                             ofCell,
                             face.bond.at(0),
                             weightAdjusted);
+  }
+}
+
+/// The solid whose waves the side of a fault face with the material `material` absorbs: a damaged
+/// one as that of its undamaged moduli, as its impedance is.
+template <typename MaterialT>
+auto absorbingSolid(const MaterialT& material) {
+  if constexpr (std::is_same_v<MaterialT, seissol::model::DamageMaterial>) {
+    return material.undamagedSolid();
+  } else {
+    return material;
   }
 }
 
@@ -855,14 +1066,15 @@ void setFaultAbsorption(
     seissol::dr::FaultAbsorption<Cfg>& absorption,
     const std::array<seissol::model::MaterialOf<Cfg>, seissol::dr::ImpedancePoints<Cfg>>& atPoints,
     const FaultBondMatrices<Cfg>& bond) {
-  using Impedance = seissol::model::ImpedanceCompute<seissol::model::MaterialOf<Cfg>>;
+  using Impedance = seissol::model::ImpedanceCompute<decltype(absorbingSolid(atPoints[0]))>;
   constexpr auto Dim = seissol::dr::FaultAbsorption<Cfg>::Dim;
   if constexpr (Impedance::Dim == Dim) {
     typename Impedance::Matrix admittance = Impedance::Matrix::Zero();
     for (std::size_t point = 0; point < atPoints.size(); ++point) {
       admittance +=
           seissol::model::computeAdmittance(seissol::model::getRotatedMaterialCoefficients(
-              bond.at(dr::quadraturePointOf<Cfg>(point).value_or(0)), atPoints[point]));
+              bond.at(dr::quadraturePointOf<Cfg>(point).value_or(0)),
+              absorbingSolid(atPoints[point])));
     }
     admittance /= static_cast<double>(atPoints.size());
     const typename Impedance::Matrix impedance = admittance.inverse();
@@ -890,14 +1102,6 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
                             LTS::Storage& ltsStorage,
                             const LTS::Backmap& backmap,
                             const FaultSamples<Cfg>& samples) {
-  if constexpr (!seissol::model::MaterialOf<Cfg>::SupportsDR) {
-    if (layer.size() > 0) {
-      logError() << "The Dynamic Rupture mechanism does not work with the given material yet. "
-                    "(built with:"
-                 << seissol::model::MaterialOf<Cfg>::Text << ")";
-    }
-  }
-
   const auto& fault = meshReader.getFault();
 
   auto* timeDofsPlus = layer.var<DynamicRupture::TimeDofsPlus>();
@@ -926,6 +1130,14 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
   auto* waveSpeedsMinus = layer.var<DynamicRupture::WaveSpeedsMinus>(Cfg());
   auto* impAndEta = layer.var<DynamicRupture::ImpAndEta>(Cfg());
   auto* impedanceMatrices = layer.var<DynamicRupture::ImpedanceMatrices>(Cfg());
+  auto* sideLocalDataPlus = layer.var<DynamicRupture::SideLocalDataPlus>(Cfg());
+  auto* sideLocalDataMinus = layer.var<DynamicRupture::SideLocalDataMinus>(Cfg());
+  // only the configurations of damaged solids, or next to those of one, write these
+  // NOLINTBEGIN(misc-const-correctness)
+  [[maybe_unused]] auto* nodalImpedanceParams =
+      layer.var<DynamicRupture::NodalImpedanceParams>(Cfg());
+  [[maybe_unused]] auto* sideBackground = layer.var<DynamicRupture::SideBackground>(Cfg());
+  // NOLINTEND(misc-const-correctness)
 
   // The body of the loop holds no lambda: with one in it, NVHPC 24.9 runs the loop wrongly with
   // several threads.
@@ -1008,7 +1220,7 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
       dr::setWaveSpeeds<Cfg>(waveSpeedsMinus[ltsFace], point, minusMedium[point].speeds);
       dr::setIsotropicImpedance<Cfg>(
           impAndEta[ltsFace], point, waveSpeedsPlus[ltsFace], waveSpeedsMinus[ltsFace]);
-      if constexpr (seissol::dr::CoupledImpedance<Cfg>) {
+      if constexpr (seissol::dr::FullFaultImpedance<Cfg>) {
         setFullImpedance<Cfg>(
             meshFace, point, plusMedium[point], minusMedium[point], impedanceMatrices[ltsFace]);
       } else {
@@ -1019,10 +1231,34 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
             impedanceMatrices[ltsFace], point, plusMedium[point].speeds, minusMedium[point].speeds);
       }
     }
+    if constexpr (seissol::dr::NodalImpedance<Cfg>) {
+      setNodalImpedance<Cfg>(
+          nodalImpedanceParams[ltsFace],
+          faultFace,
+          damagedSolidOfSide<Cfg>(
+              information.sideConfigs[0], materials[0], samples, copy, meshFace, 0),
+          damagedSolidOfSide<Cfg>(
+              information.sideConfigs[1], materials[1], samples, copy, meshFace, 1));
+    }
+    if constexpr (seissol::dr::MayMeetDamagedSide<Cfg>) {
+      sideBackground[ltsFace] = {};
+      for (std::size_t side = 0; side < materials.size(); ++side) {
+        setSideBackground<Cfg>(sideBackground[ltsFace],
+                               faultFace,
+                               information.sideConfigs[side],
+                               materials[side],
+                               samples,
+                               copy,
+                               meshFace,
+                               side);
+      }
+    }
 
-    /// The lift of the cells
+    /// The lift of the cells, and what the outputs need of their material
+    const auto positions = positionsAtFault(ltsStorage, backmap, face, copy);
     if (plusInConfig) {
       const auto& ofCell = materialAs<Cfg>(materials[0]);
+      setSideLocalData<Cfg>(ltsStorage, positions[0], ofCell, sideLocalDataPlus[ltsFace]);
       setFaultLift<Cfg>(fluxSolverPlus[ltsFace],
                         faultFace,
                         0,
@@ -1032,6 +1268,7 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
     }
     if (minusInConfig) {
       const auto& ofCell = materialAs<Cfg>(materials[1]);
+      setSideLocalData<Cfg>(ltsStorage, positions[1], ofCell, sideLocalDataMinus[ltsFace]);
       setFaultLift<Cfg>(fluxSolverMinus[ltsFace],
                         faultFace,
                         1,
@@ -1044,7 +1281,8 @@ void initializeFacesOfLayer(DynamicRupture::Layer& layer,
 
 /// What the cells of a layer of the configuration `Cfg` apply of the fault faces that compute in
 /// another configuration (see FaultSides): as at the faces of their own configuration, from the
-/// coordinates of the fault and the material at the points of their own configuration.
+/// coordinates of the fault and the material at the points of their own configuration; and what the
+/// faces need of the material of these cells.
 template <typename Cfg>
 void initializeSidesOfLayer(FaultSides::Layer& layer,
                             const seissol::geometry::MeshReader& meshReader,
@@ -1060,6 +1298,10 @@ void initializeSidesOfLayer(FaultSides::Layer& layer,
     auto* fluxSolverDevice = layer.var<FaultSides::FluxSolver>(Cfg(), AllocationPlace::Device);
     auto* godunovData = layer.var<FaultSides::GodunovData>(Cfg());
     auto* absorption = layer.var<FaultSides::Absorption>(Cfg());
+    auto* localData = layer.var<FaultSides::LocalData>(Cfg());
+    // NOLINTNEXTLINE(misc-const-correctness)
+    [[maybe_unused]] auto* restTrace = layer.var<FaultSides::RestTrace>(Cfg());
+    const auto* cellPosition = layer.var<Faces::CellPosition>();
 
     // (no lambda in the body of the loop, see initializeFacesOfLayer)
 #pragma omp parallel for schedule(static)
@@ -1070,6 +1312,17 @@ void initializeSidesOfLayer(FaultSides::Layer& layer,
       const auto side = information.side;
       const auto& face = fault[meshFace];
       const auto sideOfCell = side == 0 ? face.side : face.neighborSide;
+
+      const auto materials = materialsAtFault(ltsStorage, backmap, face, copy);
+      const auto& ofCell = materialAs<Cfg>(materials[side]);
+      setSideLocalData<Cfg>(ltsStorage, cellPosition[ltsSide], ofCell, localData[ltsSide]);
+      if constexpr (kernels::TransportsMoreThanState<Cfg>) {
+        backgroundTraceOf<Cfg>(ltsStorage, cellPosition[ltsSide], sideOfCell, restTrace[ltsSide]);
+      }
+      if (!information.onThisRank) {
+        continue;
+      }
+
       const auto faceRelation = static_cast<std::int8_t>(side);
       mapFaultSide<Cfg>(ltsStorage,
                         backmap,
@@ -1088,8 +1341,6 @@ void initializeSidesOfLayer(FaultSides::Layer& layer,
       const auto faultFace = faultFaceOf<Cfg>(meshReader, meshFace, weightAdjusted);
       setGodunovData<Cfg>(godunovData[ltsSide], faultFace);
 
-      const auto materials = materialsAtFault(ltsStorage, backmap, face, copy);
-      const auto& ofCell = materialAs<Cfg>(materials[side]);
       const auto atPoints = materialAtPoints<Cfg, Cfg>(ofCell, samples, copy, meshFace, side);
       setFaultLift<Cfg>(
           fluxSolver[ltsSide], faultFace, side, atPoints, ofCell, weightAdjusted[side]);
@@ -1109,24 +1360,37 @@ void initializeDynamicRuptureMatrices(const seissol::geometry::MeshReader& meshR
                                       const data::ModelLoader& loader) {
   forEachConfig([&](auto cfg) {
     using Cfg = decltype(cfg);
-    const auto sides = sidesReadBy(configIdOf<Cfg>(), drStorage, faultSides);
-    const bool readsSides =
-        std::ranges::any_of(sides, [](const auto& ofConfig) { return !ofConfig.empty(); });
+    const auto holdsFaces = [](const auto& storage) {
+      std::size_t count = 0;
+      for (const auto& layer : storage.leaves(Ghost)) {
+        count += layer.getIdentifier().config == configIdOf<Cfg>() ? layer.size() : 0;
+      }
+      return count > 0;
+    };
     // on all ranks if on any, since they open the models together (see FaultSamples)
-    if (!Mpi::mpi.allreduce(readsSides, MPI_LOR)) {
+    if (!Mpi::mpi.allreduce(holdsFaces(drStorage) || holdsFaces(faultSides), MPI_LOR)) {
       return;
     }
 
-    const FaultSamples<Cfg> samples(meshReader, sides, materialSource, loader);
+    if constexpr (!seissol::model::MaterialOf<Cfg>::SupportsDR) {
+      logError() << "The Dynamic Rupture mechanism does not work with the given material yet. "
+                    "(built with:"
+                 << seissol::model::MaterialOf<Cfg>::Text << ")";
+    } else {
+      const FaultSamples<Cfg> samples(meshReader,
+                                      sidesReadBy(configIdOf<Cfg>(), drStorage, faultSides),
+                                      materialSource,
+                                      loader);
 
-    for (auto& layer : drStorage.leaves(Ghost)) {
-      if (layer.getIdentifier().config == configIdOf<Cfg>()) {
-        initializeFacesOfLayer<Cfg>(layer, meshReader, ltsStorage, backmap, samples);
+      for (auto& layer : drStorage.leaves(Ghost)) {
+        if (layer.getIdentifier().config == configIdOf<Cfg>()) {
+          initializeFacesOfLayer<Cfg>(layer, meshReader, ltsStorage, backmap, samples);
+        }
       }
-    }
-    for (auto& layer : faultSides.leaves(Ghost)) {
-      if (layer.getIdentifier().config == configIdOf<Cfg>()) {
-        initializeSidesOfLayer<Cfg>(layer, meshReader, ltsStorage, backmap, samples);
+      for (auto& layer : faultSides.leaves(Ghost)) {
+        if (layer.getIdentifier().config == configIdOf<Cfg>()) {
+          initializeSidesOfLayer<Cfg>(layer, meshReader, ltsStorage, backmap, samples);
+        }
       }
     }
   });

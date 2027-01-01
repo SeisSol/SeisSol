@@ -26,6 +26,7 @@
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Geometry/CellTransform.h"
+#include "Core/Kernels/Operands.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/pool.h"
@@ -40,7 +41,6 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/STP/Setup.h"
-#include "WavePropagation/Solver/StarOperands.h"
 
 #include <Eigen/Dense>
 #include <array>
@@ -112,19 +112,15 @@ void predict(const LocalIntegrationData<Cfg>& cell,
              Real<Cfg>* integrated) {
   kernel::spaceTimePredictor<Cfg> krnl;
   krnl.bindGlobals(seissol::Pool<Cfg>::host());
-  kernels::bindStarOperands<Cfg>(krnl, cell);
-  kernels::bindSourceDeviationOperands(krnl, cell);
-  for (std::size_t quantity = 0; quantity < model::PoroElasticMaterial::NumQuantities; ++quantity) {
-    krnl.Zinv(quantity) =
-        cell.specific.Zinv + yateto::computeFamilySize<tensor::Zinv<Cfg>>(1, quantity);
-  }
-  for (std::size_t i = 0; i < model::PoroElasticMaterial::StiffSourceRows.size(); ++i) {
-    krnl.G(i) = cell.specific.G[i] * dt;
-  }
-  krnl.Q = dofs;
-  krnl.I = integrated;
-  krnl.timestep = dt;
-  krnl.spaceTimePredictor = spaceTime;
+  kernels::bindOperands<Cfg>(
+      krnl,
+      kernels::heldBy(cell),
+      kernels::operand<tensor::Zinv>(cell.specific.Zinv),
+      kernels::operand<tensor::G>([&](std::size_t i) { return cell.specific.G[i] * dt; }),
+      kernels::operand<tensor::Q>(dofs),
+      kernels::operand<tensor::I>(integrated),
+      kernels::operand<tensor::timestep>(dt),
+      kernels::operand<tensor::spaceTimePredictor>(spaceTime));
   krnl.execute();
 }
 

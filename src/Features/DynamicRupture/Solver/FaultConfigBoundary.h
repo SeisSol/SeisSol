@@ -24,6 +24,7 @@
 #include "GeneratedCode/pool.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
+#include "WavePropagation/Physics/FaceCoupling.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/TraceConversion.h"
@@ -42,8 +43,11 @@ namespace seissol::dr {
  * The configuration that a face of a fault between cells of the configurations `plus` and `minus`
  * computes in: one of the two, the same whichever side is the plus side. It is that of the medium
  * whose Riemann problem has the most to it, all of which the friction law needs: a poroelastic
- * solid before an anisotropic one, and that before an isotropic one. Among equals, the higher order
- * decides, then the double precision, and then the higher variant (see OperatorVariant).
+ * solid before an anisotropic one, that before an isotropic one, and a damaged solid last. The
+ * impedances of a face between two damaged solids follow the strain of both (dr::NodalImpedance),
+ * which the other media do not have; next to those, a damaged solid takes the ones of its undamaged
+ * moduli. Among equals, the higher order decides, then the double precision, and then the higher
+ * variant (see OperatorVariant).
  */
 ConfigId faultConfig(ConfigId plus, ConfigId minus);
 
@@ -141,17 +145,57 @@ bool deviceFaultConvertible(ConfigId first, ConfigId second);
 
 namespace seissol::kernels {
 
+/// Whether a face of a fault of the configuration `Cfg` reads of a side in the configuration
+/// `SideCfg` the perturbation of the background stress that the cell of the side has at rest: next
+/// to a damaged solid, where the face itself is not damaged. The background then belongs to the
+/// initial stress of the fault (DynamicRupture::SideBackground).
+template <typename Cfg, typename SideCfg>
+constexpr bool TakesBackgroundOff = model::CarriesBackgroundStress<model::MaterialOf<SideCfg>> &&
+                                    !model::CarriesBackgroundStress<model::MaterialOf<Cfg>>;
+
+/// What a face of a fault needs of the material of the cell of one of its sides to read what the
+/// cell has, in the reals and the layout of the configuration of the cell.
+struct FaultSideData {
+  /// DynamicRupture::SideLocalData, where the cell transports more than its state
+  const void* localData{nullptr};
+  /// FaultSides::RestTrace, of a side in another configuration than the face
+  const void* restTrace{nullptr};
+};
+
+/// That of the side `side` (0 plus, 1 minus) of the face `face` of the layer `faces` of the
+/// configuration `Cfg`, whose sides in another configuration are in `sides`.
+template <typename Cfg>
+FaultSideData faultSideData(const seissol::DynamicRupture::Layer& faces,
+                            const FaultSides::Storage& sides,
+                            std::size_t face,
+                            std::size_t side);
+
+/// Writes what a cell of the configuration `Cfg` on a side of a face of a fault transports, from
+/// its degrees of freedom `dofs`, to `transported`: these themselves, but where it transports more
+/// than its state. `data` belongs to the side.
+template <typename Cfg>
+void transportedOfDofs(const void* dofs, const FaultSideData& data, Real<Cfg>* transported);
+
 /// Writes the trace on a face of a fault of the degrees of freedom `dofs` of the cell of one of its
 /// sides, which computes in the configuration `config` and whose side `cellSide` the face is, to
-/// `trace`: in the configuration `Cfg`, in the parametrisation of the cell.
+/// `trace`: in the configuration `Cfg`, in the parametrisation of the cell, and less the background
+/// stress of the cell where the face takes it off (TakesBackgroundOff). `data` belongs to the side.
 template <typename Cfg>
-void faultTraceOfDofs(ConfigId config, std::size_t cellSide, const void* dofs, Real<Cfg>* trace);
+void faultTraceOfDofs(ConfigId config,
+                      std::size_t cellSide,
+                      const void* dofs,
+                      const FaultSideData& data,
+                      Real<Cfg>* trace);
 
 /// The same at the time `time` after the start of a step of the size `timestep`, from the traces of
 /// the time derivatives that the cell wrote on the face, `faceDerivatives`.
 template <typename Cfg>
-void faultTraceAtTime(
-    ConfigId config, double time, double timestep, const void* faceDerivatives, Real<Cfg>* trace);
+void faultTraceAtTime(ConfigId config,
+                      double time,
+                      double timestep,
+                      const void* faceDerivatives,
+                      const FaultSideData& data,
+                      Real<Cfg>* trace);
 
 /**
  * @brief The faces of a fault of the configuration `Cfg` between two cells that do not compute in
@@ -181,6 +225,10 @@ void faultTraceAtTime(
  * cell and grow, so the side imposes on itself the state in which it leaves the cell through the
  * face as through an absorbing boundary (fromFaultChangeTraceAbsorbing). It is orthogonal to what
  * the face sees.
+ *
+ * The stress of a damaged side has a background that a face of another medium does not know: the
+ * face reads the perturbation of it (TakesBackgroundOff). The side gets a change of its own state
+ * back, which has the background in it.
  *
  * On a device, all sides in another configuration take each of these steps together, in a batch per
  * configuration of the side, and per side of the face, plus or minus (record()).
@@ -288,8 +336,9 @@ class FaultConfigBoundary {
 
   std::vector<std::size_t> faces_;
   std::vector<bool> contains_;
-  //! the weights of the points in time of the friction law
+  //! the weights of the points in time of the friction law, and their sum
   std::vector<double> timeWeights_;
+  double duration_{0};
   //! the SideCoefficients of the configurations of the sides
   std::map<ConfigId, std::any> coefficients_;
 

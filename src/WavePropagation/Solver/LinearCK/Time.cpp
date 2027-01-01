@@ -16,8 +16,8 @@
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/Constants.h"
 #include "Core/Common/Marker.h"
-#include "Core/Kernels/Common.h"
 #include "Core/Kernels/MemoryOps.h"
+#include "Core/Kernels/Operands.h"
 #include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Typedefs.h"
@@ -25,11 +25,9 @@
 #include "Core/Parallel/Runtime/Stream.h"
 #include "GeneratedCode/kernel.h"
 #include "GeneratedCode/tensor.h"
-#include "WavePropagation/Solver/FaceTraces.h"
 #include "WavePropagation/Solver/Interface.h"
 #include "WavePropagation/Solver/LinearCK/Solver.h"
 #include "WavePropagation/Solver/SolverSelector.h"
-#include "WavePropagation/Solver/StarOperands.h"
 #include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
@@ -40,10 +38,10 @@
 #include <yateto/InitTools.h>
 
 #ifdef ACL_DEVICE
-#include "Core/Memory/Batch/BatchData.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "WavePropagation/Solver/CellData.h"
+#include "WavePropagation/Solver/FaceTraces.h"
 
 #include <cstddef>
 #endif
@@ -51,10 +49,6 @@
 #ifndef ACL_DEVICE
 #include <utils/logger.h>
 #endif
-
-GENERATE_HAS_MEMBER(ET)
-GENERATE_HAS_MEMBER(sourceMatrix)
-GENERATE_HAS_MEMBER(volumeFused)
 
 namespace seissol::kernels::solver::linearck {
 template <typename Cfg>
@@ -99,26 +93,22 @@ void Spacetime<Cfg>::computeAder(const StepCoefficients<Cfg>& coeffs,
   alignas(PagesizeStack) real temporaryBuffer[Solver<Cfg>::DerivativesSize];
   auto* derivativesBuffer = (timeDerivatives != nullptr) ? timeDerivatives : temporaryBuffer;
 
+  real* dofs = data.template get<LTS::Dofs>();
   kernel::derivative<Cfg> krnl = krnlPrototype_;
-  kernels::bindStarOperands<Cfg>(krnl, data.template get<LTS::LocalIntegration>());
-
-  // Optional source term
-  set_ET(krnl, get_ptr_sourceMatrix(data.template get<LTS::LocalIntegration>().specific));
-  kernels::bindSourceOperands(krnl, data.template get<LTS::LocalIntegration>());
-
-  krnl.dQ(0) = const_cast<real*>(data.template get<LTS::Dofs>());
-  for (std::size_t i = 1; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-    krnl.dQ(i) = derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-  }
-
-  krnl.I = timeIntegrated;
-  // powers in the taylor-series expansion
-  for (std::size_t der = 0; der < Cfg::ConvergenceOrder; ++der) {
-    krnl.power(der) = coeffs.state[der];
-  }
-  // Where the build forms the volume term of the corrector in the chain, for the time integral it
-  // forms, the chain hands it on; the corrector of the cell reads it from there.
-  set_volumeFused(krnl, tmp.volumeFused);
+  kernels::bindOperands<Cfg>(
+      krnl,
+      kernels::heldBy(data.template get<LTS::LocalIntegration>()),
+      // the unknowns are the derivative of the order zero
+      kernels::operand<tensor::dQ>([&](std::size_t der) {
+        return der == 0 ? dofs
+                        : derivativesBuffer + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, der);
+      }),
+      kernels::operand<tensor::I>(timeIntegrated),
+      // powers in the taylor-series expansion
+      kernels::operand<tensor::power>(coeffs.state),
+      // Where the build forms the volume term of the corrector in the chain, for the time integral
+      // it forms, the chain hands it on; the corrector of the cell reads it from there.
+      kernels::operand<tensor::volumeFused>(tmp.volumeFused));
 
   if (updateDisplacement) {
     // First derivative if needed later in kernel
@@ -168,53 +158,20 @@ void Spacetime<Cfg>::computeBatchedAder(
     SEISSOL_GPU_PARAM seissol::parallel::runtime::StreamRuntime& runtime) {
 #ifdef ACL_DEVICE
   using namespace seissol::recording;
-  kernel::gpu_derivative<Cfg> derivativesKrnl = deviceKrnlPrototype_;
-
   const ConditionalKey timeVolumeKernelKey(KernelNames::Time || KernelNames::Volume);
   if (dataTable.contains(timeVolumeKernelKey)) {
-    auto& entry = dataTable[timeVolumeKernelKey];
-
-    const auto numElements = entry.get<real*>(inner_keys::Wp::Id::Dofs)->getSize();
-    derivativesKrnl.numElements = numElements;
-    SEISSOL_BIND_BATCH(
-        derivativesKrnl, I, entry.get<real*>(inner_keys::Wp::Id::Idofs)->getBatchData(), 0);
-
-    const auto localIntegration =
-        entry.get<real*>(inner_keys::Wp::Id::LocalIntegrationData)->getBatchData();
-
-    kernels::bindStarOperandsBatched<Cfg>(derivativesKrnl, localIntegration);
-
-    constexpr auto SourceMatrixOffset =
-        offsetof(LocalIntegrationData<Cfg>, specific) +
-        get_offset_sourceMatrix<decltype(LocalIntegrationData<Cfg>::specific)>();
-    static_assert(SourceMatrixOffset % sizeof(real) == 0,
-                  "SourceMatrixOffset is not dividable by the real size.");
-
-    if constexpr (requires { derivativesKrnl.ET; }) {
-      SEISSOL_BIND_BATCH(derivativesKrnl, ET, localIntegration, SourceMatrixOffset / sizeof(real));
-    }
-    kernels::bindSourceOperandsBatched<Cfg>(derivativesKrnl, localIntegration);
-
-    const auto derivatives = entry.get<real*>(inner_keys::Wp::Id::Derivatives)->getBatchData();
-    for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-      SEISSOL_BIND_BATCH(
-          derivativesKrnl, dQ, derivatives, yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i), i);
-    }
-
-    // the field at the start of the step, to which the kernel adds the volume term of the corrector
-    // once it has formed the time integral; the device has no volume kernel
-    SEISSOL_BIND_BATCH(
-        derivativesKrnl, Q, entry.get<real*>(inner_keys::Wp::Id::Dofs)->getBatchData(), 0);
-
-    const auto maxTmpMem = yateto::getMaxTmpMemRequired(derivativesKrnl);
-    auto tmpMem = runtime.memoryHandle<real>((maxTmpMem * numElements) / sizeof(real));
-
-    for (std::size_t der = 0; der < Cfg::ConvergenceOrder; ++der) {
-      derivativesKrnl.power(der) = coeffs.state[der];
-    }
-    derivativesKrnl.linearAllocator.initialize(tmpMem.get());
-    derivativesKrnl.streamPtr = runtime.stream();
-    derivativesKrnl.execute();
+    kernel::gpu_derivative<Cfg> krnl = deviceKrnlPrototype_;
+    kernels::bindOperandsBatched<Cfg>(
+        krnl,
+        dataTable[timeVolumeKernelKey],
+        kernels::heldBy<LocalIntegrationData<Cfg>>(inner_keys::Wp::Id::LocalIntegrationData),
+        kernels::operand<tensor::dQ>(inner_keys::Wp::Id::Derivatives),
+        kernels::operand<tensor::I>(inner_keys::Wp::Id::Idofs),
+        // the field at the start of the step, to which the kernel adds the volume term of the
+        // corrector once it has formed the time integral; the device has no volume kernel
+        kernels::operand<tensor::Q>(inner_keys::Wp::Id::Dofs),
+        kernels::operand<tensor::power>(coeffs.state));
+    kernels::runBatched<Cfg>(krnl, runtime);
   }
 
   if (updateDisplacement) {
@@ -234,10 +191,9 @@ void Spacetime<Cfg>::computeFaceDerivatives(const real* timeDerivativesOrSTP,
                                             std::size_t face,
                                             real* faceDerivatives) {
   kernel::faceDerivatives<Cfg> krnl = faceDerivativesKrnlPrototype_;
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-    krnl.dQ(i) = timeDerivativesOrSTP + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-  }
-  kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::dQ>(timeDerivativesOrSTP),
+                             kernels::operand<tensor::faceDerivatives>(faceDerivatives));
   krnl.execute(face);
 }
 
@@ -251,18 +207,14 @@ void Spacetime<Cfg>::computeBatchedFaceDerivatives(
       deviceFaceDerivativesKrnlPrototype_,
       *KernelNames::FaceTrace,
       *ComputationKind::WithDerivatives,
-      inner_keys::Wp::Id::FaceBuffer,
       dataTable,
       runtime,
       [](auto& krnl, auto& entry, std::size_t /*face*/) {
-        auto** derivatives = const_cast<const real**>(
-            entry.template get<real*>(inner_keys::Wp::Id::Derivatives)->getDeviceDataPtr());
-        for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-          krnl.dQ(i) = derivatives;
-          krnl.extraOffset_dQ(i) = yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-        }
-        kernels::bindFaceDerivativesBatched<Cfg>(
-            krnl, entry.template get<real*>(inner_keys::Wp::Id::FaceBuffer)->getDeviceDataPtr());
+        kernels::bindOperandsBatched<Cfg>(
+            krnl,
+            entry,
+            kernels::operand<tensor::dQ>(inner_keys::Wp::Id::Derivatives),
+            kernels::operand<tensor::faceDerivatives>(inner_keys::Wp::Id::FaceBuffer));
       });
 #else
   logError() << "No GPU implementation provided";
@@ -308,11 +260,10 @@ void Time<Cfg>::evaluate(const TimeCoefficients<Cfg>& coeffs,
                 "Sizes of tensors I and Q must match");
 
   kernel::derivativeTaylorExpansion<Cfg> krnl = evaluateKrnlPrototype_;
-  krnl.I = timeEvaluated;
-  for (std::size_t i = 0; i < yateto::numFamilyMembers<tensor::dQ<Cfg>>(); ++i) {
-    krnl.dQ(i) = timeDerivatives + yateto::computeFamilySize<tensor::dQ<Cfg>>(1, i);
-    krnl.power(i) = coeffs.state[i];
-  }
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::I>(timeEvaluated),
+                             kernels::operand<tensor::dQ>(timeDerivatives),
+                             kernels::operand<tensor::power>(coeffs.state));
   krnl.execute();
 }
 
@@ -321,11 +272,10 @@ void Time<Cfg>::evaluateTrace(const TimeCoefficients<Cfg>& coeffs,
                               const real* faceDerivatives,
                               real* faceTrace) {
   kernel::faceDerivativesAtTime<Cfg> krnl;
-  krnl.faceTraceNeighbor = faceTrace;
-  kernels::bindFaceDerivatives<Cfg>(krnl, faceDerivatives);
-  for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-    krnl.power(i) = coeffs.state[i];
-  }
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::faceTraceNeighbor>(faceTrace),
+                             kernels::operand<tensor::faceDerivatives>(faceDerivatives),
+                             kernels::operand<tensor::power>(coeffs.state));
   krnl.execute();
 }
 
@@ -341,11 +291,10 @@ void Time<Cfg>::evaluateTraceBatched(
 
   kernel::gpu_faceDerivativesAtTime<Cfg> krnl;
   krnl.numElements = numElements;
-  krnl.faceTraceNeighbor = faceTraces;
-  kernels::bindFaceDerivativesBatched<Cfg>(krnl, faceDerivatives);
-  for (std::size_t i = 0; i < Cfg::ConvergenceOrder; ++i) {
-    krnl.power(i) = coeffs.state[i];
-  }
+  kernels::bindOperands<Cfg>(krnl,
+                             kernels::operand<tensor::faceTraceNeighbor>(faceTraces),
+                             kernels::operand<tensor::faceDerivatives>(faceDerivatives),
+                             kernels::operand<tensor::power>(coeffs.state));
   krnl.streamPtr = runtime.stream();
   krnl.execute();
 #else

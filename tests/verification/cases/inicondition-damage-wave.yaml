@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A perturbation of one wavelength along x of the strain and the velocity that a
+# plane wave along x moves, small against the pre-strain of the materials
+# material-damage-prestrain-*.yaml (1e-9 against 1e-3), at the damage 0.5 of Niu et
+# al. (2025, Section 3.3) and no breakage. It excites all six waves of the tangent
+# (see damagewave.py), which run_case.py damagewave splits it into. (The cosine is
+# written as its Taylor series, exact to rounding up to the phase of pi at the ends
+# of the mesh: the CI also tests with an easi without Lua and ImpalaJIT, which has
+# no !FunctionMap.)
+!Switch
+[eps_xx, eps_xy, eps_xz, v1, v2, v3]: !AffineMap
+  matrix:
+    phase: [0.06283185307179587, 0.0, 0.0]
+  translation:
+    phase: 0.0
+  components: !PolynomialMap
+    map:
+      square: [1.0, 0.0, 0.0]
+    components: !PolynomialMap
+      map:
+        cosine: [-2.4795962632247972e-27, 1.6117375710961184e-24, -8.896791392450574e-22, 4.110317623312165e-19, -1.5619206968586225e-16, 4.779477332387385e-14, -1.1470745597729725e-11, 2.08767569878681e-09, -2.755731922398589e-07, 2.48015873015873e-05, -0.001388888888888889, 0.041666666666666664, -0.5, 1.0]
+      components: !AffineMap
+        matrix:
+          eps_xx: [1.0e-9]
+          eps_xy: [0.7e-9]
+          eps_xz: [-0.4e-9]
+          v1: [2.0e-6]
+          v2: [-1.0e-6]
+          v3: [0.5e-6]
+        translation:
+          eps_xx: 0.0
+          eps_xy: 0.0
+          eps_xz: 0.0
+          v1: 0.0
+          v2: 0.0
+          v3: 0.0
+[eps_yy, eps_zz, eps_yz, alpha, breakage]: !ConstantMap
+  map:
+    eps_yy: 0.0
+    eps_zz: 0.0
+    eps_yz: 0.0
+    alpha: 0.5
+    breakage: 0.0

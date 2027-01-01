@@ -9,6 +9,7 @@
 
 #include "Core/Common/ConfigRegistry.h"
 #include "Core/Common/ConfigValue.h"
+#include "Core/Common/MaterialType.h"
 #include "Core/Common/RunConfigs.h"
 #include "Core/Data/ParameterReader.h"
 #include "Simulation/Parameters/FluxParameters.h"
@@ -250,6 +251,72 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
                     "with the damping of the Rusanov flux.";
   }
 
+  // the parameters of the damage-breakage rheology that belong to the model (see DamageParameters)
+  const bool isDamaged = std::ranges::any_of(runConfigs.configs(), [](ConfigId config) {
+    return configValue(config).materialType == model::MaterialType::Damage;
+  });
+  DamageParameters damage{};
+  damage.breakageRate = reader->readWithDefault("breakagerate", defaults.damage.breakageRate);
+  damage.healingRate = reader->readWithDefault("healingrate", defaults.damage.healingRate);
+  damage.betaAlpha = reader->readWithDefault("betaalpha", defaults.damage.betaAlpha);
+  for (std::size_t i = 0; i < damage.granular.size(); ++i) {
+    damage.granular[i] =
+        reader->readWithDefault("ab" + std::to_string(i), defaults.damage.granular[i]);
+  }
+  damage.heldBackground = reader->readWithDefault("heldbackground", defaults.damage.heldBackground);
+  damage.saturation = reader->readWithDefaultStringEnum<DamageSaturation>(
+      "damagesaturation",
+      defaults.damage.saturation,
+      {
+          {"critical", DamageSaturation::Critical},
+          {"one", DamageSaturation::One},
+          {"convex", DamageSaturation::Convex},
+      });
+  damage.stop = reader->readWithDefaultStringEnum<DamageStop>("damagestop",
+                                                              defaults.damage.stop,
+                                                              {
+                                                                  {"cell", DamageStop::Cell},
+                                                                  {"point", DamageStop::Point},
+                                                                  {"limiter", DamageStop::Limiter},
+                                                              });
+  if (isDamaged) {
+    if (damage.betaAlpha <= 0.0) {
+      logError() << "The betaAlpha parameter is the width of the step from damage to"
+                 << "breakage and divides; it must be positive.";
+    }
+    if (damage.breakageRate < 0.0 || damage.healingRate < 0.0) {
+      logError() << "The breakage and healing rates must not be negative.";
+    }
+    const bool noGranularBranch =
+        std::ranges::all_of(damage.granular, [](double value) { return value == 0.0; });
+    if (damage.breakageRate > 0.0 && noGranularBranch) {
+      // A cell that has broken all the way then has no moduli at all: its stress is identically
+      // zero, so it carries no waves, and a face that scales its dissipation with a bound formed
+      // from those moduli scales it with zero. Nothing about that is caught later -- a run of it
+      // looks like a uniform state that will not stay uniform.
+      logWarning() << "Breakage is switched on, but every coefficient of the granular branch"
+                   << "is zero. A fully broken cell then has no stress and no wave speed;"
+                   << "set ab0 to mu0 and ab2 to lambda0 / 2 for a branch that carries the"
+                   << "same waves as the solid one.";
+    }
+    if (damage.stop != DamageStop::Cell && damage.saturation == DamageSaturation::Critical) {
+      // A point that has reached the critical damage of its strain direction follows that bound: it
+      // grows again wherever a small strain raises it, but does not heal where it falls. Even a
+      // uniform state at rest does not stay at rest that way.
+      logError() << "Points that stop on their own (damagestop = 'point' or 'limiter') need a bound"
+                 << "that does not move with their strain. Set damagesaturation = 'convex', the"
+                 << "smallest critical damage of all strain directions, or 'one' with a breakage"
+                 << "that is quick against the damage.";
+    }
+    if (damage.stop != DamageStop::Cell && damage.saturation == DamageSaturation::One &&
+        damage.breakageRate == 0.0) {
+      logWarning() << "The damage grows up to one without a breakage to take over at the critical"
+                   << "damage. Where gammaR is large enough for that to be below one, the solid"
+                   << "carries no waves past it, and the velocities overflow."
+                   << "damagesaturation = 'convex' stops the damage before that.";
+    }
+  }
+
   return WavePropagationParameters{.flux = flux,
                                    .fluxNearFault = fluxNearFault,
                                    // from the face map (see readSeisSolParameters)
@@ -260,7 +327,8 @@ WavePropagationParameters readWavePropagationParameters(ParameterReader* baseRea
                                    .materialNodal = materialNodal,
                                    .weightAdjustedRatio = weightAdjustedRatio,
                                    .weightAdjustedJumpRatio = weightAdjustedJumpRatio,
-                                   .gravitationalAcceleration = gravitationalAcceleration};
+                                   .gravitationalAcceleration = gravitationalAcceleration,
+                                   .damage = damage};
 }
 
 } // namespace seissol::initializer::parameters

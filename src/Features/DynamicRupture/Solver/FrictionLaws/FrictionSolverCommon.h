@@ -94,6 +94,9 @@ struct RangeExecutor<RangeType::GPU> {
  * @param[out] faultStresses the stresses at the points of the range
  * @param[in] impAndEta the impedances of both sides, and eta
  * @param[in] impedanceMatrices the same as matrices, for anisotropic and poroelastic materials
+ * @param[in] nodalImpedanceParams what the impedance of a point needs from the material of the two
+ * sides, where it belongs to the point (NodalImpedance): there, it is formed here from the state at
+ * the point, and kept with the stresses for the rest of the timestep (FaultImpedances)
  * @param[in] qInterpolatedPlus the unknowns of the plus side at the time points of the step
  * @param[in] qInterpolatedMinus the unknowns of the minus side at the time points of the step
  * @param[in] etaPDamp a factor on the normal stress, 1 to leave it as it is
@@ -105,6 +108,7 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
     FaultStresses<Cfg, RangeExecutor<Type>::Exec>& __restrict faultStresses,
     const ImpedancesAndEta<Cfg>& __restrict impAndEta,
     [[maybe_unused]] const ImpedanceMatrices<Cfg>& __restrict impedanceMatrices,
+    [[maybe_unused]] const NodalImpedanceParameters<Cfg>& __restrict nodalImpedanceParams,
     const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
     const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()],
     Real<Cfg> etaPDamp,
@@ -124,7 +128,7 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
 
   if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Elastic ||
                 model::MaterialOf<Cfg>::Type == model::MaterialType::Viscoelastic) {
-    using namespace dr::misc::quantity_indices;
+    using QI = dr::misc::TransportIndices<Cfg>;
 
     using Range = NumPoints<Cfg, Type>::Range;
 
@@ -142,16 +146,16 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
       const auto invZpNeig = impAndEta.invZpNeig(i);
       const auto invZsNeig = impAndEta.invZsNeig(i);
       faultStresses.normalStress[i] =
-          etaP * (qIMinus[o][U][i] - qIPlus[o][U][i] + qIPlus[o][N][i] * invZp +
-                  qIMinus[o][N][i] * invZpNeig);
+          etaP * (qIMinus[o][QI::U][i] - qIPlus[o][QI::U][i] + qIPlus[o][QI::N][i] * invZp +
+                  qIMinus[o][QI::N][i] * invZpNeig);
 
       faultStresses.traction1[i] =
-          etaS * (qIMinus[o][V][i] - qIPlus[o][V][i] + qIPlus[o][T1][i] * invZs +
-                  qIMinus[o][T1][i] * invZsNeig);
+          etaS * (qIMinus[o][QI::V][i] - qIPlus[o][QI::V][i] + qIPlus[o][QI::T1][i] * invZs +
+                  qIMinus[o][QI::T1][i] * invZsNeig);
 
       faultStresses.traction2[i] =
-          etaS * (qIMinus[o][W][i] - qIPlus[o][W][i] + qIPlus[o][T2][i] * invZs +
-                  qIMinus[o][T2][i] * invZsNeig);
+          etaS * (qIMinus[o][QI::W][i] - qIPlus[o][QI::W][i] + qIPlus[o][QI::T2][i] * invZs +
+                  qIMinus[o][QI::T2][i] * invZsNeig);
     }
   } else {
     // poroelastic kernel (for CPU+GPU)
@@ -165,7 +169,7 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
     // poroelastic fluid pressure res[3] is deliberately left undamped, matching the elastic
     // behaviour of only touching the normal traction.
 
-    using namespace dr::misc::quantity_indices;
+    using QI = dr::misc::TransportIndices<Cfg>;
 
     using Range = NumPoints<Cfg, Type>::Range;
 
@@ -180,15 +184,57 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
       // Compute Theta from eq (4.53) in Carsten's thesis
 
       Real<Cfg> velDiff[Count]{};
-      velDiff[0] = qIMinus[o][U][i] - qIPlus[o][U][i];
-      velDiff[1] = qIMinus[o][V][i] - qIPlus[o][V][i];
-      velDiff[2] = qIMinus[o][W][i] - qIPlus[o][W][i];
+      velDiff[0] = qIMinus[o][QI::U][i] - qIPlus[o][QI::U][i];
+      velDiff[1] = qIMinus[o][QI::V][i] - qIPlus[o][QI::V][i];
+      velDiff[2] = qIMinus[o][QI::W][i] - qIPlus[o][QI::W][i];
 
       Real<Cfg> strP[Count]{};
       Real<Cfg> strM[Count]{};
-      const auto* __restrict impedance = impedanceMatrices.impedance.at(i);
-      const auto* __restrict impedanceNeig = impedanceMatrices.impedanceNeig.at(i);
-      const auto* __restrict eta = impedanceMatrices.eta.at(i);
+      const Real<Cfg>* __restrict impedance = impedanceMatrices.impedance.at(i);
+      const Real<Cfg>* __restrict impedanceNeig = impedanceMatrices.impedanceNeig.at(i);
+      const Real<Cfg>* __restrict eta = impedanceMatrices.eta.at(i);
+      // Where the impedance belongs to the point, it is formed here from the state of both sides,
+      // and kept with the stresses, so that the way back, the slip and the energy of the timestep
+      // read the same matrices.
+      [[maybe_unused]] Real<Cfg> nodalPlus[9];
+      [[maybe_unused]] Real<Cfg> nodalMinus[9];
+      [[maybe_unused]] Real<Cfg> nodalEta[9];
+      [[maybe_unused]] Real<Cfg> nodalLateral[9];
+      if constexpr (NodalImpedance<Cfg>) {
+        const auto strain = [&](const auto& side, Real<Cfg>* into) {
+          into[0] = side[o][QI::EXX][i];
+          into[1] = side[o][QI::EYY][i];
+          into[2] = side[o][QI::EZZ][i];
+          into[3] = side[o][QI::EXY][i];
+          into[4] = side[o][QI::EYZ][i];
+          into[5] = side[o][QI::EXZ][i];
+        };
+        Real<Cfg> strainPlus[6];
+        Real<Cfg> strainMinus[6];
+        strain(qIPlus, strainPlus);
+        strain(qIMinus, strainMinus);
+        model::damage::nodalAdmittance(nodalImpedanceParams.at(i),
+                                       qIPlus[o][QI::ALPHA][i],
+                                       qIPlus[o][QI::BREAKAGE][i],
+                                       strainPlus,
+                                       qIMinus[o][QI::ALPHA][i],
+                                       qIMinus[o][QI::BREAKAGE][i],
+                                       strainMinus,
+                                       nodalPlus,
+                                       nodalMinus,
+                                       nodalEta,
+                                       nodalLateral);
+#pragma unroll
+        for (std::uint32_t k = 0; k < 9; ++k) {
+          faultStresses.admittance[k][i] = nodalPlus[k];
+          faultStresses.admittanceNeig[k][i] = nodalMinus[k];
+          faultStresses.eta[k][i] = nodalEta[k];
+          faultStresses.lateralStress[k][i] = nodalLateral[k];
+        }
+        impedance = nodalPlus;
+        impedanceNeig = nodalMinus;
+        eta = nodalEta;
+      }
       const auto rowCompute = [&](auto linear, auto qindex) {
 #pragma unroll
         for (std::uint32_t j = 0; j < Count; ++j) {
@@ -196,13 +242,13 @@ SEISSOL_HOSTDEVICE inline void precomputeStressFromQInterpolated(
           strM[j] += impedanceNeig[linear * Count + j] * qIMinus[o][qindex][i];
         }
       };
-      rowCompute(0, N);
-      rowCompute(1, T1);
-      rowCompute(2, T2);
+      rowCompute(0, QI::N);
+      rowCompute(1, QI::T1);
+      rowCompute(2, QI::T2);
 
       if constexpr (PorousFault<Cfg>) {
-        velDiff[3] = qIMinus[o][FU][i] - qIPlus[o][FU][i];
-        rowCompute(3, FP);
+        velDiff[3] = qIMinus[o][QI::FU][i] - qIPlus[o][QI::FU][i];
+        rowCompute(3, QI::FP);
       }
 
       Real<Cfg> res[Count]{};
@@ -298,7 +344,7 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
 
   if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Elastic ||
                 model::MaterialOf<Cfg>::Type == model::MaterialType::Viscoelastic) {
-    using namespace dr::misc::quantity_indices;
+    using QI = dr::misc::TransportIndices<Cfg>;
 
 #ifndef ACL_DEVICE
 #pragma omp simd
@@ -315,22 +361,25 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
       const auto traction1 = tractionResults.traction1[i];
       const auto traction2 = tractionResults.traction2[i];
 
-      state.minus[N][i] += weight * normalStress;
-      state.minus[T1][i] += weight * traction1;
-      state.minus[T2][i] += weight * traction2;
-      state.minus[U][i] +=
-          weight * (qIMinus[o][U][i] - invZpNeig * (normalStress - qIMinus[o][N][i]));
-      state.minus[V][i] +=
-          weight * (qIMinus[o][V][i] - invZsNeig * (traction1 - qIMinus[o][T1][i]));
-      state.minus[W][i] +=
-          weight * (qIMinus[o][W][i] - invZsNeig * (traction2 - qIMinus[o][T2][i]));
+      state.minus[QI::N][i] += weight * normalStress;
+      state.minus[QI::T1][i] += weight * traction1;
+      state.minus[QI::T2][i] += weight * traction2;
+      state.minus[QI::U][i] +=
+          weight * (qIMinus[o][QI::U][i] - invZpNeig * (normalStress - qIMinus[o][QI::N][i]));
+      state.minus[QI::V][i] +=
+          weight * (qIMinus[o][QI::V][i] - invZsNeig * (traction1 - qIMinus[o][QI::T1][i]));
+      state.minus[QI::W][i] +=
+          weight * (qIMinus[o][QI::W][i] - invZsNeig * (traction2 - qIMinus[o][QI::T2][i]));
 
-      state.plus[N][i] += weight * normalStress;
-      state.plus[T1][i] += weight * traction1;
-      state.plus[T2][i] += weight * traction2;
-      state.plus[U][i] += weight * (qIPlus[o][U][i] + invZp * (normalStress - qIPlus[o][N][i]));
-      state.plus[V][i] += weight * (qIPlus[o][V][i] + invZs * (traction1 - qIPlus[o][T1][i]));
-      state.plus[W][i] += weight * (qIPlus[o][W][i] + invZs * (traction2 - qIPlus[o][T2][i]));
+      state.plus[QI::N][i] += weight * normalStress;
+      state.plus[QI::T1][i] += weight * traction1;
+      state.plus[QI::T2][i] += weight * traction2;
+      state.plus[QI::U][i] +=
+          weight * (qIPlus[o][QI::U][i] + invZp * (normalStress - qIPlus[o][QI::N][i]));
+      state.plus[QI::V][i] +=
+          weight * (qIPlus[o][QI::V][i] + invZs * (traction1 - qIPlus[o][QI::T1][i]));
+      state.plus[QI::W][i] +=
+          weight * (qIPlus[o][QI::W][i] + invZs * (traction2 - qIPlus[o][QI::T2][i]));
     }
   } else {
     // poroelastic kernel (for CPU+GPU)
@@ -338,7 +387,7 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
     // (the v1.1.0-1.3.1 Yateto+selector matrix based kernel was removed since GPU support was
     // missing)
 
-    using namespace dr::misc::quantity_indices;
+    using QI = dr::misc::TransportIndices<Cfg>;
 
 #ifndef ACL_DEVICE
 #pragma omp simd
@@ -356,18 +405,18 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
           [&](auto& imposedState, const auto& qI, const auto& mZ, Real<Cfg> sign) {
             constexpr std::uint32_t Count = TractionCount<Cfg>;
 
-            imposedState[N][i] += weight * normalStress;
-            imposedState[T1][i] += weight * traction1;
-            imposedState[T2][i] += weight * traction2;
+            imposedState[QI::N][i] += weight * normalStress;
+            imposedState[QI::T1][i] += weight * traction1;
+            imposedState[QI::T2][i] += weight * traction2;
 
             Real<Cfg> diff[Count]{};
-            diff[0] = (normalStress - qI[o][N][i]) * sign;
-            diff[1] = (traction1 - qI[o][T1][i]) * sign;
-            diff[2] = (traction2 - qI[o][T2][i]) * sign;
+            diff[0] = (normalStress - qI[o][QI::N][i]) * sign;
+            diff[1] = (traction1 - qI[o][QI::T1][i]) * sign;
+            diff[2] = (traction2 - qI[o][QI::T2][i]) * sign;
 
             if constexpr (PorousFault<Cfg>) {
-              imposedState[FP][i] += weight * fluidPressure;
-              diff[3] = (fluidPressure - qI[o][FP][i]) * sign;
+              imposedState[QI::FP][i] += weight * fluidPressure;
+              diff[3] = (fluidPressure - qI[o][QI::FP][i]) * sign;
             }
 
             const auto handleEntry = [&](auto linear, auto qindex) {
@@ -379,16 +428,30 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromNewStress(
               imposedState[qindex][i] += weight * (qI[o][qindex][i] + acc);
             };
 
-            handleEntry(0, U);
-            handleEntry(1, V);
-            handleEntry(2, W);
+            handleEntry(0, QI::U);
+            handleEntry(1, QI::V);
+            handleEntry(2, QI::W);
             if constexpr (PorousFault<Cfg>) {
-              handleEntry(3, FU);
+              handleEntry(3, QI::FU);
             }
           };
 
-      handleSide(state.minus, qIMinus, impedanceMatrices.impedanceNeig.at(i), -1);
-      handleSide(state.plus, qIPlus, impedanceMatrices.impedance.at(i), 1);
+      if constexpr (NodalImpedance<Cfg>) {
+        // the admittances the precomputation of this timestep formed at the point from the state
+        // there; a friction law has no way back to that state
+        Real<Cfg> nodalPlus[9];
+        Real<Cfg> nodalMinus[9];
+#pragma unroll
+        for (std::uint32_t k = 0; k < 9; ++k) {
+          nodalPlus[k] = faultStresses.admittance[k][i];
+          nodalMinus[k] = faultStresses.admittanceNeig[k][i];
+        }
+        handleSide(state.minus, qIMinus, nodalMinus, -1);
+        handleSide(state.plus, qIPlus, nodalPlus, 1);
+      } else {
+        handleSide(state.minus, qIMinus, impedanceMatrices.impedanceNeig.at(i), -1);
+        handleSide(state.plus, qIPlus, impedanceMatrices.impedance.at(i), 1);
+      }
     }
   }
 }
@@ -422,20 +485,20 @@ SEISSOL_HOSTDEVICE inline ElasticPointQuantities<Cfg> loadElasticPointQuantities
   using ColumnsT = const Real<Cfg>(*__restrict)[misc::NumPaddedPoints<Cfg>];
   const auto* __restrict qIPlus = reinterpret_cast<ColumnsT>(qInterpolatedPlus[step]);
   const auto* __restrict qIMinus = reinterpret_cast<ColumnsT>(qInterpolatedMinus[step]);
-  using namespace dr::misc::quantity_indices;
+  using QI = dr::misc::TransportIndices<Cfg>;
   ElasticPointQuantities<Cfg> q{};
-  q.uPlus = qIPlus[U][i];
-  q.vPlus = qIPlus[V][i];
-  q.wPlus = qIPlus[W][i];
-  q.nPlus = qIPlus[N][i];
-  q.t1Plus = qIPlus[T1][i];
-  q.t2Plus = qIPlus[T2][i];
-  q.uMinus = qIMinus[U][i];
-  q.vMinus = qIMinus[V][i];
-  q.wMinus = qIMinus[W][i];
-  q.nMinus = qIMinus[N][i];
-  q.t1Minus = qIMinus[T1][i];
-  q.t2Minus = qIMinus[T2][i];
+  q.uPlus = qIPlus[QI::U][i];
+  q.vPlus = qIPlus[QI::V][i];
+  q.wPlus = qIPlus[QI::W][i];
+  q.nPlus = qIPlus[QI::N][i];
+  q.t1Plus = qIPlus[QI::T1][i];
+  q.t2Plus = qIPlus[QI::T2][i];
+  q.uMinus = qIMinus[QI::U][i];
+  q.vMinus = qIMinus[QI::V][i];
+  q.wMinus = qIMinus[QI::W][i];
+  q.nMinus = qIMinus[QI::N][i];
+  q.t1Minus = qIMinus[QI::T1][i];
+  q.t2Minus = qIMinus[QI::T2][i];
   return q;
 }
 
@@ -478,24 +541,24 @@ SEISSOL_HOSTDEVICE inline void postcomputeImposedStateFromPointValues(
     const ElasticPointQuantities<Cfg>& q,
     Real<Cfg> weight,
     uint32_t i) {
-  using namespace dr::misc::quantity_indices;
+  using QI = dr::misc::TransportIndices<Cfg>;
   const auto normalStress = tractionResults.normalStress[i];
   const auto traction1 = tractionResults.traction1[i];
   const auto traction2 = tractionResults.traction2[i];
 
-  state.minus[N][i] += weight * normalStress;
-  state.minus[T1][i] += weight * traction1;
-  state.minus[T2][i] += weight * traction2;
-  state.minus[U][i] += weight * (q.uMinus - z.invZpNeig * (normalStress - q.nMinus));
-  state.minus[V][i] += weight * (q.vMinus - z.invZsNeig * (traction1 - q.t1Minus));
-  state.minus[W][i] += weight * (q.wMinus - z.invZsNeig * (traction2 - q.t2Minus));
+  state.minus[QI::N][i] += weight * normalStress;
+  state.minus[QI::T1][i] += weight * traction1;
+  state.minus[QI::T2][i] += weight * traction2;
+  state.minus[QI::U][i] += weight * (q.uMinus - z.invZpNeig * (normalStress - q.nMinus));
+  state.minus[QI::V][i] += weight * (q.vMinus - z.invZsNeig * (traction1 - q.t1Minus));
+  state.minus[QI::W][i] += weight * (q.wMinus - z.invZsNeig * (traction2 - q.t2Minus));
 
-  state.plus[N][i] += weight * normalStress;
-  state.plus[T1][i] += weight * traction1;
-  state.plus[T2][i] += weight * traction2;
-  state.plus[U][i] += weight * (q.uPlus + z.invZp * (normalStress - q.nPlus));
-  state.plus[V][i] += weight * (q.vPlus + z.invZs * (traction1 - q.t1Plus));
-  state.plus[W][i] += weight * (q.wPlus + z.invZs * (traction2 - q.t2Plus));
+  state.plus[QI::N][i] += weight * normalStress;
+  state.plus[QI::T1][i] += weight * traction1;
+  state.plus[QI::T2][i] += weight * traction2;
+  state.plus[QI::U][i] += weight * (q.uPlus + z.invZp * (normalStress - q.nPlus));
+  state.plus[QI::V][i] += weight * (q.vPlus + z.invZs * (traction1 - q.t1Plus));
+  state.plus[QI::W][i] += weight * (q.wPlus + z.invZs * (traction2 - q.t2Plus));
 }
 
 /**
@@ -528,7 +591,7 @@ SEISSOL_HOSTDEVICE inline void subtractOwnTraces(
       qInterpolatedMinus[0]);
 
   for (std::uint32_t q = 0; q < misc::NumQuantities<Cfg>; ++q) {
-    if (!misc::isVelocity(q)) {
+    if (!misc::isVelocity<Cfg>(q)) {
       continue;
     }
     for (std::uint32_t o = 0; o < misc::TimeSteps<Cfg>; ++o) {
@@ -550,13 +613,13 @@ SEISSOL_HOSTDEVICE inline void
                                      const ElasticPointQuantities<Cfg>& q,
                                      Real<Cfg> weight,
                                      uint32_t i) {
-  using namespace dr::misc::quantity_indices;
-  state.minus[U][i] -= weight * q.uMinus;
-  state.minus[V][i] -= weight * q.vMinus;
-  state.minus[W][i] -= weight * q.wMinus;
-  state.plus[U][i] -= weight * q.uPlus;
-  state.plus[V][i] -= weight * q.vPlus;
-  state.plus[W][i] -= weight * q.wPlus;
+  using QI = dr::misc::TransportIndices<Cfg>;
+  state.minus[QI::U][i] -= weight * q.uMinus;
+  state.minus[QI::V][i] -= weight * q.vMinus;
+  state.minus[QI::W][i] -= weight * q.wMinus;
+  state.plus[QI::U][i] -= weight * q.uPlus;
+  state.plus[QI::V][i] -= weight * q.vPlus;
+  state.plus[QI::W][i] -= weight * q.wPlus;
 }
 
 /**
@@ -889,7 +952,7 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
   const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIMinus(
       qInterpolatedMinus[0]);
 
-  using namespace dr::misc::quantity_indices;
+  using QI = dr::misc::TransportIndices<Cfg>;
 
   using Range = NumPoints<Cfg, Type>::Range;
   double localAccumulatedSlip[Range::Size]{};
@@ -931,7 +994,7 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
       Real<Cfg> bMinus10{};
       Real<Cfg> bMinus20{};
 
-      if constexpr (CoupledImpedance<Cfg>) {
+      if constexpr (FullFaultImpedance<Cfg>) {
         // the weights of this point: they follow its impedances, which vary along the face
         // wherever the material does
         constexpr auto Rows = TractionCount<Cfg>;
@@ -964,9 +1027,9 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
         bMinus22 = impAndEta.etaS(i) * impAndEta.invZsNeig(i);
       }
 
-      const Real<Cfg> interpolatedSlipRate1 = qIMinus[o][U][i] - qIPlus[o][U][i];
-      const Real<Cfg> interpolatedSlipRate2 = qIMinus[o][V][i] - qIPlus[o][V][i];
-      const Real<Cfg> interpolatedSlipRate3 = qIMinus[o][W][i] - qIPlus[o][W][i];
+      const Real<Cfg> interpolatedSlipRate1 = qIMinus[o][QI::U][i] - qIPlus[o][QI::U][i];
+      const Real<Cfg> interpolatedSlipRate2 = qIMinus[o][QI::V][i] - qIPlus[o][QI::V][i];
+      const Real<Cfg> interpolatedSlipRate3 = qIMinus[o][QI::W][i] - qIPlus[o][QI::W][i];
 
       // otherwise, the slip rate magnitude of the friction law (computed from slipRate1 and
       // slipRate2) at each point in time, which accumulateSlipForEnergy adds while the friction
@@ -986,12 +1049,12 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
       localSlip[1][index] += timeWeight * interpolatedSlipRate2;
       localSlip[2][index] += timeWeight * interpolatedSlipRate3;
 
-      const auto qIPlusN = qIPlus[o][N][i];
-      const auto qIPlusT1 = qIPlus[o][T1][i];
-      const auto qIPlusT2 = qIPlus[o][T2][i];
-      const auto qIMinusN = qIMinus[o][N][i];
-      const auto qIMinusT1 = qIMinus[o][T1][i];
-      const auto qIMinusT2 = qIMinus[o][T2][i];
+      const auto qIPlusN = qIPlus[o][QI::N][i];
+      const auto qIPlusT1 = qIPlus[o][QI::T1][i];
+      const auto qIPlusT2 = qIPlus[o][QI::T2][i];
+      const auto qIMinusN = qIMinus[o][QI::N][i];
+      const auto qIMinusT1 = qIMinus[o][QI::T1][i];
+      const auto qIMinusT2 = qIMinus[o][QI::T2][i];
 
       // tau* = b+ tau+ + b- tau-, i.e. b+ pairs with the *plus* side -- matching the static work
       // of the energy output, which contracts tractionPlusMatrix with QInterpolatedPlus, per
@@ -1003,8 +1066,9 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
         if constexpr (PorousFault<Cfg>) {
           constexpr auto Rows = TractionCount<Cfg>;
           return traction +
-                 impedanceMatrices.tractionPlus.at(i)[Rows * component + 3] * qIPlus[o][FP][i] +
-                 impedanceMatrices.tractionMinus.at(i)[Rows * component + 3] * qIMinus[o][FP][i];
+                 impedanceMatrices.tractionPlus.at(i)[Rows * component + 3] * qIPlus[o][QI::FP][i] +
+                 impedanceMatrices.tractionMinus.at(i)[Rows * component + 3] *
+                     qIMinus[o][QI::FP][i];
         } else {
           return traction;
         }
@@ -1021,15 +1085,19 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
       const auto spaceWeight = spaceWeights[i / Cfg::NumSimulations];
       // a face that may be curved weighs every point with its own surface Jacobian
       const auto surfaceJacobianN = [&]() -> Real<Cfg> {
-        if constexpr (Curvilinear<Cfg>) {
+        if constexpr (MayBeCurved<Cfg>) {
           return -godunovData.surfaceJacobians[i / Cfg::NumSimulations];
         } else {
           return doubledSurfaceAreaN;
         }
       }();
       const auto weight = timeWeight * spaceWeight * surfaceJacobianN;
-      localFrictionalEnergy[index] += weight * (interpolatedTraction12 * interpolatedSlipRate2 +
-                                                interpolatedTraction13 * interpolatedSlipRate3);
+      // where the impedance belongs to the point, accumulateNodalFrictionalWork has added the work
+      // of each timestep with the matrices of the point (see there)
+      if constexpr (!NodalImpedance<Cfg>) {
+        localFrictionalEnergy[index] += weight * (interpolatedTraction12 * interpolatedSlipRate2 +
+                                                  interpolatedTraction13 * interpolatedSlipRate3);
+      }
     }
   }
 
@@ -1045,46 +1113,144 @@ SEISSOL_HOSTDEVICE inline void computeFrictionEnergy(
 }
 
 /**
+ * Adds the work the fault traction does along the slip of the timestep `step` to the frictional
+ * energy, where the impedance belongs to the point (NodalImpedance). The traction is the one both
+ * sides interpolate, weighted the way their Riemann problem weighs them: tau* = eta (Y+ tau+ + Y-
+ * tau-), with the matrices the precomputation of this timestep formed at the point -- which is why
+ * this runs inside the loop over the timesteps, while those matrices are there. Elsewhere,
+ * computeFrictionEnergy adds the work from the weights of the face, and this does nothing. As
+ * there, the work is that of the traction without the initial stress of the fault: of the
+ * perturbation of the background of the sides (`nodalImpedanceParams`), which the stress they
+ * transport carries unless the boundaries hold it (model::damage::transportedBackgroundTraction).
+ */
+template <typename Cfg, RangeType Type = RangeType::CPU>
+SEISSOL_HOSTDEVICE inline void accumulateNodalFrictionalWork(
+    [[maybe_unused]] DREnergyOutput<Cfg>& __restrict energyData,
+    [[maybe_unused]] const FaultStresses<Cfg, RangeExecutor<Type>::Exec>& __restrict faultStresses,
+    [[maybe_unused]] const NodalImpedanceParameters<Cfg>& __restrict nodalImpedanceParams,
+    [[maybe_unused]] const Real<Cfg> qInterpolatedPlus[misc::TimeSteps<Cfg>]
+                                                      [tensor::QInterpolated<Cfg>::size()],
+    [[maybe_unused]] const Real<Cfg> qInterpolatedMinus[misc::TimeSteps<Cfg>]
+                                                       [tensor::QInterpolated<Cfg>::size()],
+    [[maybe_unused]] Real<Cfg> timeWeight,
+    [[maybe_unused]] const Real<Cfg> spaceWeights[seissol::kernels::NumSpaceQuadraturePoints<Cfg>],
+    [[maybe_unused]] const DRGodunovData<Cfg>& __restrict godunovData,
+    [[maybe_unused]] uint32_t step,
+    [[maybe_unused]] size_t startIndex = 0) {
+  if constexpr (NodalImpedance<Cfg>) {
+    using QI = dr::misc::TransportIndices<Cfg>;
+    // what either side reads, a block per time point (see misc::PointColumnBlocks)
+    const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIPlus(
+        qInterpolatedPlus[0]);
+    const misc::PointColumnBlocks<init::QInterpolated<Cfg>, const Real<Cfg>> qIMinus(
+        qInterpolatedMinus[0]);
+    const auto o = step;
+    const Real<Cfg> doubledSurfaceAreaN = -static_cast<Real<Cfg>>(godunovData.doubledSurfaceArea);
+
+    using Range = NumPoints<Cfg, Type>::Range;
+    for (auto index = Range::Start; index < Range::End; index += Range::Step) {
+      const auto i{startIndex + index};
+      Real<Cfg> admittancePlus[9];
+      Real<Cfg> admittanceMinus[9];
+      Real<Cfg> eta[9];
+#pragma unroll
+      for (std::uint32_t k = 0; k < 9; ++k) {
+        admittancePlus[k] = faultStresses.admittance[k][i];
+        admittanceMinus[k] = faultStresses.admittanceNeig[k][i];
+        eta[k] = faultStresses.eta[k][i];
+      }
+      const Real<Cfg> tractionPlus[3] = {
+          qIPlus[o][QI::N][i], qIPlus[o][QI::T1][i], qIPlus[o][QI::T2][i]};
+      const Real<Cfg> tractionMinus[3] = {
+          qIMinus[o][QI::N][i], qIMinus[o][QI::T1][i], qIMinus[o][QI::T2][i]};
+      Real<Cfg> traction[3];
+      model::damage::interpolatedTraction(
+          admittancePlus, admittanceMinus, eta, tractionPlus, tractionMinus, traction);
+      Real<Cfg> background[3];
+      model::damage::transportedBackgroundTraction(nodalImpedanceParams.at(i), background);
+
+      const Real<Cfg> slipRate2 = qIMinus[o][QI::V][i] - qIPlus[o][QI::V][i];
+      const Real<Cfg> slipRate3 = qIMinus[o][QI::W][i] - qIPlus[o][QI::W][i];
+      // a face that may be curved weighs every point with its own surface Jacobian
+      const Real<Cfg> surfaceJacobianN = [&]() -> Real<Cfg> {
+        if constexpr (MayBeCurved<Cfg>) {
+          return -godunovData.surfaceJacobians[i / Cfg::NumSimulations];
+        } else {
+          return doubledSurfaceAreaN;
+        }
+      }();
+      const auto weight = timeWeight * spaceWeights[i / Cfg::NumSimulations] * surfaceJacobianN;
+      energyData.frictionalEnergy[i] += weight * ((traction[1] - background[1]) * slipRate2 +
+                                                  (traction[2] - background[2]) * slipRate3);
+    }
+  }
+}
+
+/**
+  Entry `entry` of the eta of the point `point` of a fault face, where the impedance couples the
+  modes of the face (CoupledImpedance): dense and column major, eta[col * TractionCount + row]. An
+  anisotropic face and one of a porous medium keep their own (ImpedanceMatrices, per point where the
+  material varies along the face); where the impedance belongs to the node (NodalImpedance), the
+  precomputation of the timestep formed it from the state there and keeps it with the stresses,
+  since a friction law has no way back to that state.
+ */
+template <typename Cfg, Executor Exec>
+SEISSOL_HOSTDEVICE inline Real<Cfg>
+    etaEntry([[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+             [[maybe_unused]] const FaultStresses<Cfg, Exec>& faultStresses,
+             std::size_t point,
+             std::uint32_t entry) {
+  if constexpr (NodalImpedance<Cfg>) {
+    return faultStresses.eta[entry][point];
+  } else {
+    return impedanceMatrices.eta.at(point)[entry];
+  }
+}
+
+/**
   Projection of eta onto the slip direction n = (t1, t2) / tmag, the shear block taken as a
   quadratic form. The scalar eta_s wherever the impedance does not couple the modes of a face.
 
   Returns the impedance n^T * eta * n along the unit shear direction n = (t1, t2) / tmag.
  */
-template <typename Cfg>
+template <typename Cfg, Executor Exec>
 SEISSOL_HOSTDEVICE inline Real<Cfg>
     projectEta(const ImpedancesAndEta<Cfg>& impAndEta,
                [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+               [[maybe_unused]] const FaultStresses<Cfg, Exec>& faultStresses,
                std::size_t point,
                [[maybe_unused]] Real<Cfg> t1,
                [[maybe_unused]] Real<Cfg> t2,
                [[maybe_unused]] Real<Cfg> tmag) {
   if constexpr (CoupledImpedance<Cfg>) {
     constexpr std::uint32_t Count = TractionCount<Cfg>;
+    const auto eta = [&](std::uint32_t entry) {
+      return etaEntry<Cfg>(impedanceMatrices, faultStresses, point, entry);
+    };
 
     const Real<Cfg> n1 = (tmag > 0) ? (t1 / tmag) : static_cast<Real<Cfg>>(1.0);
     const Real<Cfg> n2 = (tmag > 0) ? (t2 / tmag) : static_cast<Real<Cfg>>(0.0);
 
-    return impedanceMatrices.eta.at(point)[Count * 1 + 1] * n1 * n1 +
-           impedanceMatrices.eta.at(point)[Count * 1 + 2] * n1 * n2 +
-           impedanceMatrices.eta.at(point)[Count * 2 + 1] * n2 * n1 +
-           impedanceMatrices.eta.at(point)[Count * 2 + 2] * n2 * n2;
+    return eta(Count * 1 + 1) * n1 * n1 + eta(Count * 1 + 2) * n1 * n2 +
+           eta(Count * 2 + 1) * n2 * n1 + eta(Count * 2 + 2) * n2 * n2;
   } else {
     return impAndEta.etaS(point);
   }
 }
 
 /// The reciprocal of projectEta, which the storage has for the scalar eta_s.
-template <typename Cfg>
+template <typename Cfg, Executor Exec>
 SEISSOL_HOSTDEVICE inline Real<Cfg>
     projectInvEta(const ImpedancesAndEta<Cfg>& impAndEta,
                   [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                  [[maybe_unused]] const FaultStresses<Cfg, Exec>& faultStresses,
                   std::size_t point,
                   [[maybe_unused]] Real<Cfg> t1,
                   [[maybe_unused]] Real<Cfg> t2,
                   [[maybe_unused]] Real<Cfg> tmag) {
   if constexpr (CoupledImpedance<Cfg>) {
     return static_cast<Real<Cfg>>(1.0) /
-           projectEta<Cfg>(impAndEta, impedanceMatrices, point, t1, t2, tmag);
+           projectEta<Cfg>(impAndEta, impedanceMatrices, faultStresses, point, t1, t2, tmag);
   } else {
     return impAndEta.invEtaS(point);
   }
@@ -1104,30 +1270,34 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
 
   i.e. shear slip changes the normal stress whenever eta is not block diagonal in the fault-normal
   direction. In a porous medium, the friction acts on the effective normal stress, the total one
-  plus the pore pressure p, and slip changes both: c = (eta * n)_n + (eta * n)_p there. c is zero
-  where the solids on both sides are isotropic, so the whole correction disappears.
+  plus the pore pressure p, and slip changes both: c = (eta * n)_n + (eta * n)_p there. c is
+  identically zero wherever the impedance does not couple the modes of a face, so the whole
+  correction disappears there.
  */
-template <typename Cfg>
+template <typename Cfg, Executor Exec>
 SEISSOL_HOSTDEVICE inline Real<Cfg>
     projectEtaNormal([[maybe_unused]] const ImpedancesAndEta<Cfg>& impAndEta,
                      [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                     [[maybe_unused]] const FaultStresses<Cfg, Exec>& faultStresses,
                      std::size_t point,
                      [[maybe_unused]] Real<Cfg> t1,
                      [[maybe_unused]] Real<Cfg> t2,
                      [[maybe_unused]] Real<Cfg> tmag) {
   if constexpr (CoupledImpedance<Cfg>) {
     constexpr std::uint32_t Count = TractionCount<Cfg>;
+    const auto eta = [&](std::uint32_t entry) {
+      return etaEntry<Cfg>(impedanceMatrices, faultStresses, point, entry);
+    };
 
     const Real<Cfg> n1 = (tmag > 0) ? (t1 / tmag) : static_cast<Real<Cfg>>(1.0);
     const Real<Cfg> n2 = (tmag > 0) ? (t2 / tmag) : static_cast<Real<Cfg>>(0.0);
 
     // eta is a dense, column-major tensor: eta[col * Count + row]
-    const auto* eta = impedanceMatrices.eta.at(point);
     if constexpr (PorousFault<Cfg>) {
-      return (eta[Count * 1 + 0] + eta[Count * 1 + 3]) * n1 +
-             (eta[Count * 2 + 0] + eta[Count * 2 + 3]) * n2;
+      return (eta(Count * 1 + 0) + eta(Count * 1 + 3)) * n1 +
+             (eta(Count * 2 + 0) + eta(Count * 2 + 3)) * n2;
     } else {
-      return eta[Count * 1 + 0] * n1 + eta[Count * 2 + 0] * n2;
+      return eta(Count * 1 + 0) * n1 + eta(Count * 2 + 0) * n2;
     }
   } else {
     return static_cast<Real<Cfg>>(0.0);
@@ -1136,26 +1306,28 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
 
 /**
   The shear block of eta times the slip rate (v1, v2): what the slip takes off the two shear
-  tractions.
+  tractions. eta_s * v wherever the impedance does not couple the modes of a face.
 
   Returns a 2-element vector
  */
-template <typename Cfg>
+template <typename Cfg, Executor Exec>
 SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
     matmulEta(const ImpedancesAndEta<Cfg>& impAndEta,
               [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+              [[maybe_unused]] const FaultStresses<Cfg, Exec>& faultStresses,
               std::size_t point,
               Real<Cfg> v1,
               Real<Cfg> v2) {
   if constexpr (CoupledImpedance<Cfg>) {
     constexpr std::uint32_t Count = TractionCount<Cfg>;
+    const auto eta = [&](std::uint32_t entry) {
+      return etaEntry<Cfg>(impedanceMatrices, faultStresses, point, entry);
+    };
 
     // eta is a dense, column-major tensor: eta[col * Count + row]
-    const Real<Cfg> w1 = impedanceMatrices.eta.at(point)[Count * 1 + 1] * v1 +
-                         impedanceMatrices.eta.at(point)[Count * 2 + 1] * v2;
+    const Real<Cfg> w1 = eta(Count * 1 + 1) * v1 + eta(Count * 2 + 1) * v2;
 
-    const Real<Cfg> w2 = impedanceMatrices.eta.at(point)[Count * 1 + 2] * v1 +
-                         impedanceMatrices.eta.at(point)[Count * 2 + 2] * v2;
+    const Real<Cfg> w2 = eta(Count * 1 + 2) * v1 + eta(Count * 2 + 2) * v2;
 
     return {w1, w2};
   } else {
@@ -1173,21 +1345,24 @@ SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
   so that the fault-normal traction after the solve is sigma = sigma_stick - (eta * v)_n. It is the
   total one: the change of the pore pressure of a porous medium is matmulEtaPressure. This is the
   counterpart of projectEtaNormal for the case where the slip rate vector -- and not just its
-  direction -- is known.
+  direction -- is known. Zero wherever the impedance does not couple the modes of a face.
  */
-template <typename Cfg>
+template <typename Cfg, Executor Exec>
 SEISSOL_HOSTDEVICE inline Real<Cfg>
     matmulEtaNormal([[maybe_unused]] const ImpedancesAndEta<Cfg>& impAndEta,
                     [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                    [[maybe_unused]] const FaultStresses<Cfg, Exec>& faultStresses,
                     std::size_t point,
                     [[maybe_unused]] Real<Cfg> v1,
                     [[maybe_unused]] Real<Cfg> v2) {
   if constexpr (CoupledImpedance<Cfg>) {
     constexpr std::uint32_t Count = TractionCount<Cfg>;
+    const auto eta = [&](std::uint32_t entry) {
+      return etaEntry<Cfg>(impedanceMatrices, faultStresses, point, entry);
+    };
 
     // eta is a dense, column-major tensor: eta[col * Count + row]
-    return impedanceMatrices.eta.at(point)[Count * 1 + 0] * v1 +
-           impedanceMatrices.eta.at(point)[Count * 2 + 0] * v2;
+    return eta(Count * 1 + 0) * v1 + eta(Count * 2 + 0) * v2;
   } else {
     return static_cast<Real<Cfg>>(0.0);
   }
@@ -1212,15 +1387,15 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
 /**
   Updates the slip direction, where the impedance couples the modes of a face.
 
-  With a non-isotropic shear impedance block, the slip rate and the trial traction are no longer
-  collinear. The exact condition is
+  With a shear impedance block that is not a multiple of the identity, the slip rate and the trial
+  traction are no longer collinear. The exact condition is
 
     tau0 = (S * I + V * eta_ss) n ,   |n| = 1
 
   hence n = normalize((S * I + V * eta_ss)^-1 tau0). The 2x2 inverse is written out through the
   adjugate; its determinant cancels when normalising, so it is never formed and there is no
   singularity unless S and V both vanish. For eta_ss = eta * I this returns tau0 / |tau0| exactly,
-  i.e. the isotropic case is untouched.
+  and that is all it returns wherever the impedance does not couple the modes of a face.
 
   Sweeping n -> V -> n twice reaches machine precision; a single sweep already brings the relative
   error of |V| from ~1e-4 down to ~1e-8.
@@ -1229,10 +1404,11 @@ SEISSOL_HOSTDEVICE inline Real<Cfg>
   can always be recovered as S = n^T tau0 - V * eta_proj, without evaluating the friction law again.
   `t1`, `t2` and `tmag` are the trial (stick) shear traction tau0 and its magnitude.
  */
-template <typename Cfg>
+template <typename Cfg, Executor Exec>
 SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
     updateSlipDirection([[maybe_unused]] const ImpedancesAndEta<Cfg>& impAndEta,
                         [[maybe_unused]] const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                        [[maybe_unused]] const FaultStresses<Cfg, Exec>& faultStresses,
                         std::size_t point,
                         [[maybe_unused]] Real<Cfg> strength,
                         [[maybe_unused]] Real<Cfg> slipRate,
@@ -1241,12 +1417,16 @@ SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
                         Real<Cfg> tmag) {
   if constexpr (CoupledImpedance<Cfg>) {
     constexpr std::uint32_t Count = TractionCount<Cfg>;
+    const auto eta = [&](std::uint32_t entry) {
+      return etaEntry<Cfg>(impedanceMatrices, faultStresses, point, entry);
+    };
 
-    // the very same 2x2 block, in the same convention, that matmulEta and projectEta use
-    const Real<Cfg> e11 = impedanceMatrices.eta.at(point)[Count * 1 + 1];
-    const Real<Cfg> e12 = impedanceMatrices.eta.at(point)[Count * 1 + 2];
-    const Real<Cfg> e21 = impedanceMatrices.eta.at(point)[Count * 2 + 1];
-    const Real<Cfg> e22 = impedanceMatrices.eta.at(point)[Count * 2 + 2];
+    // the shear block, e_rc in row r and column c: the array is column major, so e12, the row of
+    // the first shear component and the column of the second, sits at Count * 2 + 1
+    const Real<Cfg> e11 = eta(Count * 1 + 1);
+    const Real<Cfg> e12 = eta(Count * 2 + 1);
+    const Real<Cfg> e21 = eta(Count * 1 + 2);
+    const Real<Cfg> e22 = eta(Count * 2 + 2);
 
     // adjugate of (S * I + V * eta_ss), applied to tau0
     const Real<Cfg> u1 = (strength + slipRate * e22) * t1 - slipRate * e12 * t2;
@@ -1293,7 +1473,8 @@ struct SlipRateSolution {
  * the isotropic formula.
  *
  * Every projection is a no-op for an isotropic impedance, where n is the direction of tau0 and the
- * result reduces to V = (|tau0| - strength) / eta.
+ * result reduces to V = (|tau0| - strength) / eta. Where the impedance belongs to the node, eta is
+ * the one faultStresses keeps at the point (see etaEntry).
  *
  * The solution goes out through a reference, not as the return value: NVHPC (24.9 and 26.9 alike)
  * does not inline this function into the `omp simd` loop of the CPU friction law, and in such a
@@ -1301,9 +1482,10 @@ struct SlipRateSolution {
  * the call never wrote the struct -- it drops the call, and what the loop computes from the struct
  * comes out as zero or NaN.
  */
-template <typename Cfg>
+template <typename Cfg, Executor Exec>
 SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAndEta,
                                              const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                                             const FaultStresses<Cfg, Exec>& faultStresses,
                                              std::size_t point,
                                              Real<Cfg> traction1,
                                              Real<Cfg> traction2,
@@ -1317,10 +1499,10 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
   Real<Cfg> n1 = traction1 * invAbsolute;
   Real<Cfg> n2 = traction2 * invAbsolute;
   Real<Cfg> projectedTraction = tractionMagnitude;
-  Real<Cfg> eta =
-      projectEta(impAndEta, impedanceMatrices, point, traction1, traction2, tractionMagnitude);
+  Real<Cfg> eta = projectEta(
+      impAndEta, impedanceMatrices, faultStresses, point, traction1, traction2, tractionMagnitude);
   Real<Cfg> etaNormal = projectEtaNormal(
-      impAndEta, impedanceMatrices, point, traction1, traction2, tractionMagnitude);
+      impAndEta, impedanceMatrices, faultStresses, point, traction1, traction2, tractionMagnitude);
   // NOLINTEND(misc-const-correctness)
   Real<Cfg> slipRate{};
   Real<Cfg> etaEff{};
@@ -1344,6 +1526,7 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
     const Real<Cfg> localStrength = projectedTraction - slipRate * eta;
     const auto [d1, d2] = updateSlipDirection(impAndEta,
                                               impedanceMatrices,
+                                              faultStresses,
                                               point,
                                               localStrength,
                                               slipRate,
@@ -1353,9 +1536,10 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
     n1 = d1;
     n2 = d2;
     projectedTraction = n1 * traction1 + n2 * traction2;
-    eta = projectEta(impAndEta, impedanceMatrices, point, n1, n2, static_cast<Real<Cfg>>(1.0));
-    etaNormal =
-        projectEtaNormal(impAndEta, impedanceMatrices, point, n1, n2, static_cast<Real<Cfg>>(1.0));
+    eta = projectEta(
+        impAndEta, impedanceMatrices, faultStresses, point, n1, n2, static_cast<Real<Cfg>>(1.0));
+    etaNormal = projectEtaNormal(
+        impAndEta, impedanceMatrices, faultStresses, point, n1, n2, static_cast<Real<Cfg>>(1.0));
     solveAlongDirection();
   }
 

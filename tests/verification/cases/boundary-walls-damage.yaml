@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# boundary-walls-solid.yaml for a damaged solid, whose state is its strain: the
+# part of it between a direction and the normal of the face takes the place of
+# the traction along this direction.
+!Any
+components:
+  # the top moves freely
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-.inf, .inf]
+      y: [-.inf, .inf]
+      z: [45.0, .inf]
+    components: !ConstantMap
+      map:
+        frame:              1.0
+        map_v1_v1:          1.0
+        map_v2_v2:          1.0
+        map_v3_v3:          1.0
+        map_eps_xx_eps_xx: -1.0
+        map_eps_xy_eps_xy: -1.0
+        map_eps_xz_eps_xz: -1.0
+  # the bottom is held: a rigid wall
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-.inf, .inf]
+      y: [-.inf, .inf]
+      z: [-.inf, -45.0]
+    components: !ConstantMap
+      map:
+        frame:              1.0
+        map_v1_v1:         -1.0
+        map_v2_v2:         -1.0
+        map_v3_v3:         -1.0
+        map_eps_xx_eps_xx:  1.0
+        map_eps_xy_eps_xy:  1.0
+        map_eps_xz_eps_xz:  1.0
+  # the ends along x slide along a smooth wall, or a plane of symmetry
+  - !AxisAlignedCuboidalDomainFilter
+    limits:
+      x: [-.inf, .inf]
+      y: [-45.0, 45.0]
+      z: [-.inf, .inf]
+    components: !ConstantMap
+      map:
+        frame:              1.0
+        map_v1_v1:         -1.0
+        map_v2_v2:          1.0
+        map_v3_v3:          1.0
+        map_eps_xx_eps_xx:  1.0
+        map_eps_xy_eps_xy: -1.0
+        map_eps_xz_eps_xz: -1.0
+  # the ends along y move along their normal alone
+  - !ConstantMap
+    map:
+      frame:              1.0
+      map_v1_v1:          1.0
+      map_v2_v2:         -1.0
+      map_v3_v3:         -1.0
+      map_eps_xx_eps_xx: -1.0
+      map_eps_xy_eps_xy:  1.0
+      map_eps_xz_eps_xz:  1.0

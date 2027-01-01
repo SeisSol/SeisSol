@@ -12,7 +12,8 @@ space, besides what the waves do to them:
     dq/dt + A dq/dx = -sigma q.
 
 As all of them decay alike, the impedance of the medium does not change, and a
-wave that travels straight into the layer sends nothing back.
+wave that travels straight into the layer sends nothing back. What a cell keeps to
+itself, as the damage of a rock, is no part of the waves and stays as it is.
 
 A cell takes that after each correction, by the factor exp(-sigma dt) over the
 timestep. Between the vertices of the cell, at which sigma is given, the factor
@@ -60,11 +61,13 @@ def vertex_products(aderdg):
     return products
 
 
-def temporary_like(state, name):
-    """A temporary tensor of the shape of `state`."""
+def temporary_like(state, name, columns=None):
+    """A temporary tensor of the shape of `state`, or of its first `columns` columns."""
     shape = state.shape()
     if state.hasOptDim():
         shape = shape[: state.optPos()] + shape[state.optPos() + 1 :]
+    if columns is not None:
+        shape = (shape[0], columns, *shape[2:])
     return OptionalDimTensor(
         name,
         state.optName(),
@@ -106,15 +109,23 @@ def addKernels(generator, aderdg, targets):
         decay[aderdg.t("kl")] <= spongeProducts[aderdg.t("kl") + "m"] * loss["m"],
     ]
 
-    # the memory variables of an attenuating material belong to its waves
-    waves = [(aderdg.Q, "spongeLost", "p")]
+    # the waves are what the cells couple through, and the memory variables of an
+    # attenuating material
+    coupled = aderdg.transportStateExtent()
+    waves = [
+        (
+            temporary_like(aderdg.Q, "spongeLost", coupled)["kp"],
+            aderdg.Q["kp"].subslice("p", 0, coupled),
+            aderdg.Q["lp"].subslice("p", 0, coupled),
+        )
+    ]
     if hasattr(aderdg, "Qane"):
-        waves.append((aderdg.Qane, "spongeLostAne", "pn"))
-    for state, name, columns in waves:
-        lost = temporary_like(state, name)
+        lost = temporary_like(aderdg.Qane, "spongeLostAne")
+        waves.append((lost["kpn"], aderdg.Qane["kpn"], aderdg.Qane["lpn"]))
+    for lost, after, before in waves:
         statements += [
-            lost[f"k{columns}"] <= decay[aderdg.t("kl")] * state[f"l{columns}"],
-            state[f"k{columns}"] <= state[f"k{columns}"] - lost[f"k{columns}"],
+            lost <= decay[aderdg.t("kl")] * before,
+            after <= after - lost,
         ]
 
     for target in targets:

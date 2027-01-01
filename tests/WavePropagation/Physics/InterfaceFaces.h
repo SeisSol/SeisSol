@@ -10,7 +10,7 @@
 
 // What the tests of the faces of a companion give a face whose flux is in the interface variables
 // at its points (InterfaceFlux), as the setup of the cells does
-// (initializer::initializeCellLocalMatrices).
+// (initializer::initializeCellLocalMatrices), and the medium that such a face takes a cell for.
 
 #include "Core/Common/Constants.h"
 #include "Core/Common/Typedefs.h"
@@ -43,6 +43,33 @@ constexpr double godunovTolerance() {
     return 1e-4;
   }
   return model::InterfaceVariables<model::MaterialOf<Cfg>>::Porous ? 1e-8 : 1e-10;
+}
+
+/// The medium whose Riemann problem a face towards another medium poses for a cell of `material`:
+/// its own, or for a damaged solid the elastic one of its undamaged moduli.
+template <typename MaterialT>
+decltype(auto) riemannMedium(const MaterialT& material) {
+  if constexpr (model::CarriesBackgroundStress<MaterialT>) {
+    return model::ElasticMaterial({material.rho, material.mu0, material.lambda0});
+  } else {
+    return static_cast<const model::RiemannMaterialOf<MaterialT>&>(material);
+  }
+}
+
+/// Where the quantity `quantity` of that Riemann problem is in what a cell of the material
+/// `MaterialT` hands its neighbors: these come first, but a damaged solid has its stress and its
+/// velocity among all that it transports.
+template <typename MaterialT>
+std::size_t transportedQuantity(std::size_t quantity) {
+  if constexpr (model::CarriesBackgroundStress<MaterialT>) {
+    constexpr auto Groups = MaterialT::TransportGroups;
+    constexpr auto Stress = model::roleExtent(Groups, model::FaceRole::Traction);
+    return quantity < Stress
+               ? model::roleOffset(Groups, model::FaceRole::Traction) + quantity
+               : model::roleOffset(Groups, model::FaceRole::Velocity) + quantity - Stress;
+  } else {
+    return quantity;
+  }
 }
 
 /// The material of a side of a face at its points.

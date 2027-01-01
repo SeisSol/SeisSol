@@ -227,11 +227,20 @@ template <typename MaterialT, typename NeighborT>
 constexpr bool AnisotropicAndIsotropic =
     SameFamily<MaterialT, NeighborT> && !SameRiemannMaterial<MaterialT, NeighborT>;
 
+/// The number of the families of familyIndex.
+constexpr std::size_t FamilyCount = 4;
+
+/// The family of a material that is in none of them (see familyIndex).
+constexpr std::size_t NoFamily = FamilyCount;
+
 /// The position of the family of the material `MaterialT`, by the quantities of its Riemann
 /// problem, among the families of the code generator (FAMILIES in
-/// codegen/kernels/configboundary.py): the solids, the fluids and the poroelastic solids. The
-/// cells of any two families can be face neighbors; at their face, both meet in the interface
-/// variables (see coupledGodunov).
+/// codegen/kernels/configboundary.py): the solids, the fluids, the poroelastic solids and the
+/// damaged solids. The cells of any two families can be face neighbors; at their face, both meet
+/// in the interface variables (see coupledGodunov). The cells of a damaged solid hand their
+/// neighbors all that they transport rather than the quantities of a Riemann problem: a family of
+/// its own, of whose canonical form the cells of the others read the stress and the velocity
+/// (CoupledQuantitiesOf). A material in none of them: NoFamily.
 template <typename MaterialT>
 constexpr std::size_t familyIndex() {
   using QuantitiesT = RiemannQuantitiesOf<MaterialT>;
@@ -239,15 +248,23 @@ constexpr std::size_t familyIndex() {
     return 0;
   } else if constexpr (std::is_same_v<QuantitiesT, AcousticMaterial>) {
     return 1;
-  } else {
-    static_assert(std::is_same_v<QuantitiesT, PoroElasticMaterial>,
-                  "the material is of none of the families");
+  } else if constexpr (std::is_same_v<QuantitiesT, PoroElasticMaterial>) {
     return 2;
+  } else if constexpr (std::is_same_v<QuantitiesT, DamageMaterial>) {
+    return 3;
+  } else {
+    return NoFamily;
   }
 }
 
-/// The number of the families of familyIndex.
-constexpr std::size_t FamilyCount = 3;
+/// The material whose quantities the cells of another family read of a cell of the material
+/// `MaterialT` (see familyIndex): those of its Riemann problem, or of a damaged solid the stress
+/// and the velocity, laid out as the ones of an elastic one.
+template <typename MaterialT>
+using CoupledQuantitiesOf =
+    std::conditional_t<std::is_same_v<RiemannQuantitiesOf<MaterialT>, DamageMaterial>,
+                       ElasticMaterial,
+                       RiemannQuantitiesOf<MaterialT>>;
 
 /// The neighbor `neighbor` as a material `MaterialT` that poses the Riemann problem at its faces in
 /// the same material, for the Riemann problem at their face: with the parameters it is posed with,
@@ -305,6 +322,7 @@ void writeRotationBlocks(const std::array<QuantityGroup, N>& groups,
     const auto origin = static_cast<std::uint32_t>(offset);
     switch (group.kind) {
     case QuantityKind::Scalar:
+    case QuantityKind::Invariant:
       matrix(origin, origin) = 1.0;
       break;
     case QuantityKind::Vector:

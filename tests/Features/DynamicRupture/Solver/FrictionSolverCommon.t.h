@@ -5,6 +5,9 @@
 //
 // SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
 
+#include "Alignment.h"
+#include "Core/Common/Executor.h"
+#include "Core/Common/MaterialType.h"
 #include "Core/Common/Real.h"
 #include "Core/Numerical/Quadrature.h"
 #include "Features/DynamicRupture/Misc.h"
@@ -14,13 +17,16 @@
 #include "GeneratedCode/tensor.h"
 #include "TestConfigs.h"
 #include "TestHelper.h"
+#include "WavePropagation/Physics/damage/FaultImpedance.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <numeric>
+#include <type_traits>
 #include <utility>
 
 namespace seissol::unit_test {
@@ -81,6 +87,8 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
   impAndEta.invZsNeig.fill(invZsNeig);
 
   ImpedanceMatrices<Cfg> impMats;
+  // (the impedances of the materials of the tests belong to the face, not to the points)
+  const NodalImpedanceParameters<Cfg> nodalParams{};
   for (std::size_t point = 0; point < ImpedancePoints<Cfg>; ++point) {
     auto etaView = init::eta<Cfg>::view::create(impMats.eta.at(point));
     etaView(0, 0) = etaP;
@@ -148,8 +156,14 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
 
   SUBCASE("Precompute Stress") {
     for (size_t o = 0; o < misc::TimeSteps<Cfg>; o++) {
-      friction_law::common::precomputeStressFromQInterpolated<Cfg>(
-          faultStresses, impAndEta, impMats, qInterpolatedPlus, qInterpolatedMinus, 1.0, o);
+      friction_law::common::precomputeStressFromQInterpolated<Cfg>(faultStresses,
+                                                                   impAndEta,
+                                                                   impMats,
+                                                                   nodalParams,
+                                                                   qInterpolatedPlus,
+                                                                   qInterpolatedMinus,
+                                                                   1.0,
+                                                                   o);
 
       // Assure that the faultstresses of *this* step were computed correctly. Since the struct
       // holds a single slice, a step index that is ignored somewhere would show up right here.
@@ -180,8 +194,14 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
     // trial stress of the current step catches a seed that is left over from an earlier one
     for (size_t o = 0; o < misc::TimeSteps<Cfg>; o++) {
       seedTractionResults(o);
-      friction_law::common::precomputeStressFromQInterpolated<Cfg>(
-          faultStresses, impAndEta, impMats, qInterpolatedPlus, qInterpolatedMinus, 1.0, o);
+      friction_law::common::precomputeStressFromQInterpolated<Cfg>(faultStresses,
+                                                                   impAndEta,
+                                                                   impMats,
+                                                                   nodalParams,
+                                                                   qInterpolatedPlus,
+                                                                   qInterpolatedMinus,
+                                                                   1.0,
+                                                                   o);
       friction_law::common::initializeTractionResults<Cfg>(faultStresses, tractionResults);
 
       for (size_t p = 0; p < misc::NumPaddedPoints<Cfg>; p++) {
@@ -303,8 +323,9 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
     friction_law::common::subtractOwnTraces<Cfg>(
         state, qInterpolatedPlus, qInterpolatedMinus, timeWeights);
     for (size_t q = 0; q < misc::NumQuantities<Cfg>; q++) {
-      using namespace misc::quantity_indices;
-      const bool velocity = q == U || q == V || q == W || q == FU || q == FV || q == FW;
+      using QI = misc::TransportIndices<Cfg>;
+      const bool velocity =
+          q == QI::U || q == QI::V || q == QI::W || q == QI::FU || q == QI::FV || q == QI::FW;
       for (size_t p = 0; p < misc::NumPaddedPoints<Cfg>; p++) {
         real tracePlus = 0;
         real traceMinus = 0;
@@ -329,8 +350,14 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
     auto* dSMinus = reinterpret_cast<ImposedStateShapeT>(deviceImposedStateMinus);
 
     for (size_t o = 0; o < misc::TimeSteps<Cfg>; o++) {
-      friction_law::common::precomputeStressFromQInterpolated<Cfg>(
-          faultStresses, impAndEta, impMats, qInterpolatedPlus, qInterpolatedMinus, 1.0, o);
+      friction_law::common::precomputeStressFromQInterpolated<Cfg>(faultStresses,
+                                                                   impAndEta,
+                                                                   impMats,
+                                                                   nodalParams,
+                                                                   qInterpolatedPlus,
+                                                                   qInterpolatedMinus,
+                                                                   1.0,
+                                                                   o);
       friction_law::common::initializeTractionResults<Cfg>(faultStresses, tractionResults);
       for (size_t p = 0; p < misc::NumPaddedPoints<Cfg>; p++) {
         tractionResults.traction1[p] = t1(o, p);
@@ -358,6 +385,7 @@ TEST_CASE_TEMPLATE_DEFINE("Friction Solver Common" * doctest::test_suite("dynami
         friction_law::common::precomputeStressFromQInterpolated<Cfg, GpuRange>(deviceFaultStresses,
                                                                                impAndEta,
                                                                                impMats,
+                                                                               nodalParams,
                                                                                qInterpolatedPlus,
                                                                                qInterpolatedMinus,
                                                                                1.0,
@@ -588,7 +616,147 @@ TEST_CASE_TEMPLATE_DEFINE("Friction solver event times" * doctest::test_suite("d
   }
 }
 
-TEST_CASE_TEMPLATE_APPLY(FrictionSolverCommon, DynamicRuptureConfigs);
+// ---------------------------------------------------------------------------
+// Where the impedance belongs to the point (a damaged material), the precomputation forms it from
+// what both sides transport at the point, solves the Riemann problem of the point with it, and
+// keeps it with the stresses for the rest of the timestep; the face's own impedances are not read.
+// ---------------------------------------------------------------------------
+TEST_CASE_TEMPLATE_DEFINE("Friction solver precomputation with the impedance of a point" *
+                              doctest::test_suite("dynamicrupture"),
+                          Cfg,
+                          NodalPrecomputation) {
+  using real = Real<Cfg>;
+  using QI = misc::TransportIndices<Cfg>;
+  constexpr auto Points = misc::NumPaddedPoints<Cfg>;
+  // relative: the same arithmetic, up to the order of the sums and contractions of products
+  const double epsilon = std::is_same_v<real, float> ? 1e-4 : 1e-10;
+
+  const auto faultStresses = std::make_unique<FaultStresses<Cfg, Executor::Host>>();
+  // the face holds no impedance: a precomputation that read it would come out as zero
+  const ImpedancesAndEta<Cfg> impAndEta{};
+  const auto impMats = std::make_unique<ImpedanceMatrices<Cfg>>();
+
+  // the material of the two sides at every point of the face; where it varies inside a cell, the
+  // face keeps it per point, and the precomputation reads each point's own (at)
+  model::damage::NodalImpedanceParameters<real> point{};
+  point.rhoPlus = 2700.0;
+  point.rhoMinus = 2600.0;
+  point.lambda0Plus = 3.2e10;
+  point.lambda0Minus = 2.9e10;
+  point.mu0Plus = 3.0e10;
+  point.mu0Minus = 2.7e10;
+  point.gammaRPlus = point.gammaRMinus = 3.5e10;
+  point.xi0Plus = point.xi0Minus = 0.8;
+  point.granularPlus[0] = point.granularMinus[0] = 1.2e10;
+  point.granularPlus[2] = point.granularMinus[2] = 0.9e10;
+  NodalImpedanceParameters<Cfg> params{};
+  for (std::size_t p = 0; p < NodalImpedanceParameters<Cfg>::Count; ++p) {
+    params.values[p] = point;
+    // a material that differs from point to point, where the face keeps one per point
+    params.values[p].mu0Plus =
+        static_cast<real>(point.mu0Plus * (1.0 + 0.01 * static_cast<double>(p)));
+  }
+
+  alignas(Alignment)
+      real qInterpolatedPlus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()] = {{}};
+  alignas(Alignment)
+      real qInterpolatedMinus[misc::TimeSteps<Cfg>][tensor::QInterpolated<Cfg>::size()] = {{}};
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, real> qPlus(qInterpolatedPlus[0]);
+  const misc::PointColumnBlocks<init::QInterpolated<Cfg>, real> qMinus(qInterpolatedMinus[0]);
+  constexpr std::uint32_t Step = 1;
+  constexpr std::uint32_t Strain[6] = {QI::EXX, QI::EYY, QI::EZZ, QI::EXY, QI::EYZ, QI::EXZ};
+  for (std::size_t p = 0; p < Points; ++p) {
+    const auto shift = static_cast<real>(p) / Points;
+    for (std::size_t k = 0; k < 6; ++k) {
+      qPlus[Step][Strain[k]][p] =
+          static_cast<real>(1.0e-4 * (k % 2 == 0 ? -1.0 : 1.0) + 1e-5 * shift);
+      qMinus[Step][Strain[k]][p] = static_cast<real>(-0.5e-4 * (k % 3 == 0 ? -1.0 : 1.0));
+    }
+    qPlus[Step][QI::ALPHA][p] = static_cast<real>(0.1 + 0.3 * shift);
+    qMinus[Step][QI::ALPHA][p] = static_cast<real>(0.05);
+    qPlus[Step][QI::BREAKAGE][p] = static_cast<real>(0.2 * shift);
+    qMinus[Step][QI::BREAKAGE][p] = static_cast<real>(0.1);
+    qPlus[Step][QI::N][p] = static_cast<real>(-1.0e6 + 1e4 * shift);
+    qMinus[Step][QI::N][p] = static_cast<real>(-1.2e6);
+    qPlus[Step][QI::T1][p] = static_cast<real>(2.0e5);
+    qMinus[Step][QI::T1][p] = static_cast<real>(1.0e5 * shift);
+    qPlus[Step][QI::T2][p] = static_cast<real>(-3.0e5);
+    qMinus[Step][QI::T2][p] = static_cast<real>(-1.0e5);
+    qPlus[Step][QI::U][p] = static_cast<real>(0.1);
+    qMinus[Step][QI::U][p] = static_cast<real>(-0.2 * shift);
+    qPlus[Step][QI::V][p] = static_cast<real>(0.3);
+    qMinus[Step][QI::V][p] = static_cast<real>(0.4);
+    qPlus[Step][QI::W][p] = static_cast<real>(-0.1);
+    qMinus[Step][QI::W][p] = static_cast<real>(0.05);
+  }
+
+  friction_law::common::precomputeStressFromQInterpolated<Cfg>(*faultStresses,
+                                                               impAndEta,
+                                                               *impMats,
+                                                               params,
+                                                               qInterpolatedPlus,
+                                                               qInterpolatedMinus,
+                                                               1.0,
+                                                               Step);
+
+  for (std::size_t p = 0; p < Points; ++p) {
+    CAPTURE(p);
+    real strainPlus[6];
+    real strainMinus[6];
+    for (std::size_t k = 0; k < 6; ++k) {
+      strainPlus[k] = qPlus[Step][Strain[k]][p];
+      strainMinus[k] = qMinus[Step][Strain[k]][p];
+    }
+    real admittancePlus[9];
+    real admittanceMinus[9];
+    real eta[9];
+    real lateralStress[9];
+    model::damage::nodalAdmittance(params.at(p),
+                                   qPlus[Step][QI::ALPHA][p],
+                                   qPlus[Step][QI::BREAKAGE][p],
+                                   strainPlus,
+                                   qMinus[Step][QI::ALPHA][p],
+                                   qMinus[Step][QI::BREAKAGE][p],
+                                   strainMinus,
+                                   admittancePlus,
+                                   admittanceMinus,
+                                   eta,
+                                   lateralStress);
+    // T* = eta (v- - v+ + Y+ T+ + Y- T-), the matrices dense and column major
+    const std::uint32_t traction[3] = {QI::N, QI::T1, QI::T2};
+    const std::uint32_t velocity[3] = {QI::U, QI::V, QI::W};
+    real rhs[3];
+    for (std::size_t row = 0; row < 3; ++row) {
+      rhs[row] = qMinus[Step][velocity[row]][p] - qPlus[Step][velocity[row]][p];
+      for (std::size_t col = 0; col < 3; ++col) {
+        rhs[row] += admittancePlus[3 * col + row] * qPlus[Step][traction[col]][p] +
+                    admittanceMinus[3 * col + row] * qMinus[Step][traction[col]][p];
+      }
+    }
+    real expected[3]{};
+    for (std::size_t row = 0; row < 3; ++row) {
+      for (std::size_t col = 0; col < 3; ++col) {
+        expected[row] += eta[3 * col + row] * rhs[col];
+      }
+    }
+    CHECK(faultStresses->normalStress[p] == doctest::Approx(expected[0]).epsilon(epsilon));
+    CHECK(faultStresses->traction1[p] == doctest::Approx(expected[1]).epsilon(epsilon));
+    CHECK(faultStresses->traction2[p] == doctest::Approx(expected[2]).epsilon(epsilon));
+    // the matrices the rest of the timestep reads
+    for (std::size_t k = 0; k < 9; ++k) {
+      CHECK(faultStresses->admittance[k][p] ==
+            doctest::Approx(admittancePlus[k]).epsilon(epsilon).scale(admittancePlus[0]));
+      CHECK(faultStresses->admittanceNeig[k][p] ==
+            doctest::Approx(admittanceMinus[k]).epsilon(epsilon).scale(admittanceMinus[0]));
+      CHECK(faultStresses->eta[k][p] == doctest::Approx(eta[k]).epsilon(epsilon).scale(eta[0]));
+      CHECK(faultStresses->lateralStress[k][p] ==
+            doctest::Approx(lateralStress[k]).epsilon(epsilon).scale(1.0));
+    }
+  }
+}
+
+TEST_CASE_TEMPLATE_APPLY(FrictionSolverCommon, LinearDynamicRuptureConfigs);
 TEST_CASE_TEMPLATE_APPLY(FrictionSolverEventTimes, DynamicRuptureConfigs);
+TEST_CASE_TEMPLATE_APPLY(NodalPrecomputation, ConfigsOfMaterial<model::MaterialType::Damage>);
 
 } // namespace seissol::unit_test

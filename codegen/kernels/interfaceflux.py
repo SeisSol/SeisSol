@@ -38,10 +38,14 @@ per point, whatever the media (model::interfaceState). So this is the flux of
   poroelastic solid;
 - every face of a companion towards a medium of another kind: of another family
   of configurations (see configboundary.py), or an anisotropic solid next to an
-  isotropic one.
+  isotropic one;
+- every face of a damaged solid towards another medium.
 
 The cells that take it lift without the material, and apply the inverse weight
-of their medium at the end (aderdg._configureWeightAdjust).
+of their medium at the end (aderdg._configureWeightAdjust). A damaged solid
+transports the strain, so that the density alone is left of that, which the
+matrices of its faces carry; it reads the stress and the velocity out of what it
+transports, and lifts into its strain and its momentum.
 """
 
 from typing import NamedTuple, Optional
@@ -54,7 +58,7 @@ from kernels.quantities import (
     face_block,
     total_extent,
 )
-from yateto import Tensor
+from yateto import Scalar, Tensor
 from yateto.type import AddressingMode
 
 #: The component sigma_ij of a symmetric tensor in the order of its components
@@ -193,7 +197,7 @@ class Operator:
 
 class InterfaceFlux:
     """The correctors of the faces of a cell in the interface variables, for the
-    companion of `aderdg` (see the top of this file)."""
+    companion or the damaged solid of `aderdg` (see the top of this file)."""
 
     def __init__(self, aderdg):
         self.aderdg = aderdg
@@ -201,8 +205,9 @@ class InterfaceFlux:
         #: form (aderdg._configureCurvedSplit): the face then lifts the traction
         #: at the face, not its jump to the one of the cell
         self.weak = aderdg.curvilinear
-        blocks = aderdg.quantityBlocks()
-        self.quantities = aderdg.numQuantities()
+        # the quantities a cell writes on its faces, and those they lift into
+        blocks = aderdg.transportBlocks()
+        self.quantities = aderdg.numTransportQuantities()
         self.lifted = aderdg.numExtendedQuantities()
         self.nodes = aderdg.numFaceFluxPoints()
         self.pairs = pairs(blocks)
@@ -407,14 +412,15 @@ class InterfaceFlux:
             exterior, variables, self.normal
         ) + self.exteriorState(face, variables, target)
 
-    def coupledOperands(self, family, blocks, own):
+    def coupledOperands(self, family, blocks, own, background=False):
         """What the corrector of a face towards a neighbor whose trace has the
         quantities `blocks`, the family with the index `family`, reads:
         the trace in the face basis of the cell (coupledTrace), and the matrices
         that make the state at the face of the variables of the cell
         (couplingOwn) and of the neighbor (couplingNeighbor). `own` tells whether
         the trace is one of the cell's own family, in the quantities of the
-        cell."""
+        cell, and `background` whether a background stress comes on top
+        (couplingBackground; see configboundary.carries_background)."""
         if family in self._coupled:
             return self._coupled[family]
         aderdg = self.aderdg
@@ -450,6 +456,7 @@ class InterfaceFlux:
             ),
             "values": self._temporary(f"coupledValues{family}", quantities, pattern),
             "variables": self._temporary(f"coupledVariables{family}", count),
+            "background": background,
         }
         self._coupled[family] = operands
         return operands
@@ -463,13 +470,52 @@ class InterfaceFlux:
             )
         return self._couplingOwn
 
+    def couplingBackground(self):
+        """What a background stress makes of the state at the points of a face
+        with a corrector of its own, per unit of time."""
+        if not hasattr(self, "_couplingBackground"):
+            self._couplingBackground = Tensor(
+                "couplingBackground", (self.nodes, self.count)
+            )
+        return self._couplingBackground
+
+    def backgroundVariables(self, family=None):
+        """The interface variables that a damaged solid at rest has at the points
+        of a face, per unit of time, from the trace it writes there: the one of
+        the cell itself (faceTrace), or of a neighbor of the family with the index
+        `family` (coupledTrace), read as coupledCorrector reads it. The setup of
+        the face forms couplingBackground from them."""
+        if family is None:
+            count = self.count
+            operator = self.traceOperator
+            selection = self._ownSelection()
+            values = self.values
+            trace = self.aderdg.faceTrace
+        else:
+            operands = self._coupled[family]
+            count = operands["variables"].shape()[-1]
+            operator = operands["operator"]
+            selection = operands["selection"]
+            values = operands["values"]
+            trace = operands["trace"]
+        return self._read(
+            trace,
+            operator,
+            selection,
+            self.aderdg.definedOnce(values),
+            Tensor("backgroundVariables", (self.nodes, count)),
+            self.normal,
+            reflect=family is not None,
+        )
+
     def coupledCorrector(self, face, family):
         """The corrector of a face towards a neighbor of another kind, the
         family with the index `family` (coupledOperands): the interface variables
         of both sides, each with the matrix of its side, which hold whatever the
         two media make of each other there (model::interfaceState), less the
         state of the cell itself as its volume term wants it (see
-        corrector)."""
+        corrector); and next to a damaged solid, what its background stress makes
+        of that over the interval of the traces."""
         aderdg = self.aderdg
         operands = self._coupled[family]
         own = aderdg.definedOnce(self.own)
@@ -497,4 +543,9 @@ class InterfaceFlux:
             state["nl"] <= self.couplingOwn()["nkl"] * own["nk"],
             state["nl"] <= state["nl"] + operands["matrix"]["nkl"] * neighbor["nk"],
         ]
+        if operands["background"]:
+            statements.append(
+                state["nl"]
+                <= state["nl"] + Scalar("interval") * self.couplingBackground()["nl"]
+            )
         return statements + self._lift(face, state, self.normal, target, True)

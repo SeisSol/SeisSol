@@ -9,6 +9,7 @@
 
 #include "CellLocalMatrices.h"
 
+#include "Alignment.h"
 #include "Core/Common/BasicTypedefs.h"
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/ConfigRegistry.h"
@@ -16,6 +17,7 @@
 #include "Core/Common/Real.h"
 #include "Core/Geometry/CellGeometry.h"
 #include "Core/Geometry/CellTransform.h"
+#include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshDefinition.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/Geometry/MeshTools.h"
@@ -25,13 +27,14 @@
 #include "Core/Parallel/MPI.h"
 #include "Core/TimeStepping/Layout/ClusterLayout.h"
 #include "GeneratedCode/init.h"
-#include "GeneratedCode/runtime.h"
+#include "GeneratedCode/operatorlayout.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Physics/FaceCoupling.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
+#include "WavePropagation/Setup/BackgroundTrace.h"
 #include "WavePropagation/Setup/BoundarySetup.h"
 #include "WavePropagation/Setup/CellFlux.h"
 #include "WavePropagation/Setup/CurvedCell.h"
@@ -43,6 +46,9 @@
 #include "WavePropagation/Solver/CellData.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
+#include "WavePropagation/Solver/NonLinearCK/FaceMirror.h"
+#include "WavePropagation/Solver/Solver.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/WavePropagationParameters.h"
 
@@ -62,6 +68,20 @@
 namespace seissol::initializer {
 
 namespace {
+
+/// Whether the material of the configuration `Cfg` keeps the geometry of a cell in place of its
+/// star matrices, from which its solver assembles the operator per step (see
+/// MaterialSetup::fillStarMatrices).
+template <typename Cfg>
+constexpr bool starFromGeometry() {
+  using MaterialT = model::MaterialOf<Cfg>;
+  return requires(const MaterialT& material,
+                  const std::array<double, Cell::Dim>& gradient,
+                  LocalIntegrationData<Cfg>& data) {
+    seissol::model::MaterialSetup<MaterialT>::fillStarMatrices(
+        material, gradient, gradient, gradient, data.starMatrices);
+  };
+}
 
 template <typename Cfg>
 void setStarMatrix(const Real<Cfg>* matAT,
@@ -106,6 +126,23 @@ void setTransposed(View& view, const Eigen::MatrixXd& matrix) {
   }
 }
 
+/// The material of the cell at `position`, a cell of the configuration `Cfg` with the one material
+/// `material`, at the points of its face `side`: its samples there, `faceSamples`, where its
+/// material may vary inside it, else that one.
+template <typename Cfg>
+auto ownMaterialAtFace(const FaceSamples& faceSamples,
+                       const model::MaterialOf<Cfg>& material,
+                       const StoragePosition& position,
+                       std::size_t side) -> std::array<model::MaterialOf<Cfg>, FluxFaceNodes<Cfg>> {
+  std::array<model::MaterialOf<Cfg>, FluxFaceNodes<Cfg>> materials{};
+  if constexpr (NodalMaterial<Cfg>) {
+    std::copy_n(faceSamples.atFace<Cfg>(position, side), FluxFaceNodes<Cfg>, materials.begin());
+  } else {
+    materials.fill(material);
+  }
+  return materials;
+}
+
 /// Whether the cells of the configuration `config` take their flux in the interface variables. (A
 /// lambda for it within the loop over the cells ends NVHPC 24.9 with an internal error.)
 bool hasInterfaceFlux(ConfigId config) {
@@ -113,8 +150,8 @@ bool hasInterfaceFlux(ConfigId config) {
 }
 
 /// The material of the neighbor at `position`, a cell of the configuration `NeighborCfg`, at the
-/// points of a face of a cell of the companion `Cfg`: its samples there, `faceSamples`, where its
-/// material may vary inside it, else its one material. `relation` is the neighbor's side of the
+/// points of a face of a cell of the configuration `Cfg`: its samples there, `faceSamples`, where
+/// its material may vary inside it, else its one material. `relation` is the neighbor's side of the
 /// face and how the two sides are turned against each other (CellLocalInformation::faceRelations).
 template <typename Cfg, typename NeighborCfg>
 auto neighborAtFace(const FaceSamples& faceSamples,
@@ -155,6 +192,89 @@ void setFaceScalars(const std::array<model::MaterialOf<Cfg>, FluxFaceNodes<Cfg>>
   }
 }
 
+/// Sets up the corrector of its own that the face `side` of the cell at `position`, of the
+/// configuration `Cfg`, takes towards the cell at `neighborPosition`, of the configuration
+/// `NeighborCfg` (kernels::TakesCorrector), into `coupling`, what the face keeps of it
+/// (LTS::Coupling): with the scaled outward normals `normals` at the points of the face and the
+/// conductance `conductance` between the two cells. `relation` is the neighbor's side of the face
+/// and how the two sides are turned against each other (CellLocalInformation::faceRelations).
+template <typename Cfg, typename NeighborCfg>
+void setCoupledFace(LTS::Storage& ltsStorage,
+                    const FaceSamples& faceSamples,
+                    const StoragePosition& position,
+                    std::size_t side,
+                    const StoragePosition& neighborPosition,
+                    const std::array<std::uint8_t, 2>& relation,
+                    const typename InterfaceFace<Cfg>::Normals& normals,
+                    double conductance,
+                    Real<Cfg>* coupling) {
+  using FaceFlux = InterfaceFace<Cfg>;
+  const auto& material = ltsStorage.lookup<LTS::MaterialData>(Cfg(), position);
+  const auto own = ownMaterialAtFace<Cfg>(faceSamples, material, position, side);
+  const auto neighbor =
+      neighborAtFace<Cfg, NeighborCfg>(faceSamples, ltsStorage, neighborPosition, relation);
+
+  // next to a damaged solid, on either side, the face takes its background stress off
+  const auto background = [&]() -> typename FaceFlux::Background {
+    if constexpr (model::CarriesBackgroundStress<model::MaterialOf<Cfg>>) {
+      alignas(Alignment) Real<Cfg> trace[kernels::SolverOf<Cfg>::FaceTraceSize];
+      backgroundTraceOf<Cfg>(ltsStorage, position, side, trace);
+      return FaceFlux::template backgroundOf<Cfg>(trace, normals);
+    } else if constexpr (model::CarriesBackgroundStress<model::MaterialOf<NeighborCfg>>) {
+      alignas(Alignment) Real<NeighborCfg> trace[kernels::SolverOf<NeighborCfg>::FaceTraceSize];
+      backgroundTraceOf<NeighborCfg>(ltsStorage, neighborPosition, relation[0], trace);
+      return FaceFlux::template backgroundOf<NeighborCfg>(trace, normals);
+    } else {
+      return {};
+    }
+  }();
+
+  FaceFlux::template setCoupled<NeighborCfg>(
+      normals, own, neighbor, conductance, material.rho, background, coupling);
+}
+
+/// The mirror that the Dirichlet condition `dirichlet` of the face `face` of a damaged cell of the
+/// configuration `Cfg` states. There is no other condition for such a cell, which folds that of a
+/// face into the signs of what it transports.
+template <typename Cfg>
+model::FaceMirror mirrorOfDirichletFace(const DirichletFace<Cfg>& dirichlet,
+                                        const geometry::FaceTransform& face) {
+  const auto mirror = model::mirrorOf<Cfg>(dirichlet.dirichletMap, dirichlet.dirichletOffset);
+  // the tangents of a curved face turn from point to point
+  if (!mirror.has_value() || (MayBeCurved<Cfg> && mirror->held[1] != mirror->held[2])) {
+    const auto center = face.center();
+    logError() << "The Dirichlet condition at the face around" << center(0) << center(1)
+               << center(2)
+               << "belongs to a damaged cell, which can only be held or move freely there: along "
+                  "the normal and the tangents of the face, its map has to negate either the "
+                  "velocity (v1; v2, v3 with frame: 1) or the strain between them and the normal "
+                  "(eps_xx; eps_xy, eps_xz), and nothing else. A curved face treats its two "
+                  "tangents alike.";
+  }
+  return mirror.value_or(model::FaceMirror{});
+}
+
+/// The mirror behind the face `face` of a damaged cell: a free surface leaves the solid free in all
+/// directions, and a Dirichlet condition states it, the one at `slot` of those of the layer,
+/// `dirichletFaces`. The faces of the other types have none.
+template <typename Cfg>
+std::optional<model::FaceMirror> mirrorOfFace(FaceType faceType,
+                                              const geometry::FaceTransform& face,
+                                              const DirichletFace<Cfg>* dirichletFaces,
+                                              std::uint32_t slot) {
+  if (faceType == FaceType::FreeSurface) {
+    return model::FaceMirror{};
+  }
+  if (faceType != FaceType::Dirichlet) {
+    return {};
+  }
+  if (dirichletFaces == nullptr) {
+    logError() << "A Dirichlet face needs the data of its condition, which this setup of the cells "
+                  "does not have.";
+  }
+  return mirrorOfDirichletFace<Cfg>(dirichletFaces[slot], face);
+}
+
 /// Where the faces that take the flux of a rule of the face map (of the parameter file without one)
 /// are counted, those near the fault and the others apart.
 std::size_t faceCountSlot(const std::optional<std::size_t>& rule, bool nearFault) {
@@ -178,7 +298,6 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
   using real = Real<Cfg>;
   const std::vector<Element>& elements = meshReader.getElements();
   const std::vector<Vertex>& vertices = meshReader.getVertices();
-  constexpr auto Variant = configIdOf<Cfg>();
 
   static_assert(seissol::tensor::AplusT<Cfg>::Shape[0] == seissol::tensor::AminusT<Cfg>::Shape[0],
                 "Shape mismatch for flux matrices");
@@ -202,10 +321,6 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
 #pragma omp parallel
   {
-    real matATtildeData[tensor::star<Cfg>::size(0)]{};
-    // matAT with elastic parameters in local coordinate system, used for flux kernel
-    auto matATtilde = init::star<Cfg>::template view<0>::create(matATtildeData);
-
     real matTData[seissol::tensor::T<Cfg>::size()]{};
     real matTinvData[seissol::tensor::Tinv<Cfg>::size()]{};
     auto matT = init::T<Cfg>::view::create(matTData);
@@ -247,7 +362,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
       // the cell as the mesh gives it, where it may be curved
       const auto curvedTransform =
-          Curvilinear<Cfg> ? seissol::geometry::cellTransformOf(meshId, meshReader) : nullptr;
+          MayBeCurved<Cfg> ? seissol::geometry::cellTransformOf(meshId, meshReader) : nullptr;
 
       if constexpr (FactoredStar<Cfg>) {
         // the rows of the inverse Jacobian and the coefficients of the material, which the
@@ -284,6 +399,17 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             localIntegration[cell].materialCoefficients[i][0] = coefficients[i];
           }
         }
+      } else if constexpr (starFromGeometry<Cfg>()) {
+        // the operator of a cell whose material follows its state is assembled per step, from the
+        // rows of the Jacobian that the cell keeps in place of its star matrices
+        seissol::model::MaterialSetup<model::MaterialOf<Cfg>>::fillStarMatrices(
+            materialLocal, gradXi, gradEta, gradZeta, localIntegration[cell].starMatrices);
+        if constexpr (CurvedParameters<Cfg>) {
+          // where it may be curved, its metric at the points its step evaluates the response at,
+          // which its kernels apply there in place of the rows above
+          seissol::model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>::
+              initializeCurvedCell(*curvedTransform, &localIntegration[cell].specific);
+        }
       } else {
         // (a factored star has one star matrix, so these are formed where there are three)
         real matATData[tensor::star<Cfg>::size(0)]{};
@@ -317,6 +443,150 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         MeshTools::normalize(normal, normal);
         MeshTools::normalize(tangent1, tangent1);
         MeshTools::normalize(tangent2, tangent2);
+
+        const auto isSpecialBC = [&](std::int8_t side) {
+          const auto hasDRFace = [](const CellLocalInformation& ci) {
+            bool hasAtLeastOneDRFace = false;
+            for (size_t i = 0; i < Cell::NumFaces; ++i) {
+              if (ci.faceTypes[i] == FaceType::DynamicRupture) {
+                hasAtLeastOneDRFace = true;
+              }
+            }
+            return hasAtLeastOneDRFace;
+          };
+          const bool thisCellHasAtLeastOneDRFace = hasDRFace(cellInformation[cell]);
+          const auto& neighborID = secondaryInformation[cell].faceNeighbors[side];
+          const bool neighborBehindSideHasAtLeastOneDRFace =
+              neighborID != StoragePosition::NullPosition &&
+              hasDRFace(ltsStorage.lookup<LTS::CellInformation>(neighborID));
+          const bool adjacentDRFaceExists =
+              thisCellHasAtLeastOneDRFace || neighborBehindSideHasAtLeastOneDRFace;
+          return (cellInformation[cell].faceTypes[side] == FaceType::Regular) &&
+                 adjacentDRFaceExists;
+        };
+
+        // check if we're on a face that has an adjacent cell with DR face
+        const bool nearFault = isSpecialBC(side);
+        const bool regular = cellInformation[cell].faceTypes[side] == FaceType::Regular;
+        const bool dynamicRupture =
+            cellInformation[cell].faceTypes[side] == FaceType::DynamicRupture;
+
+        // the flux of a regular face: the one of the first rule of the face map that selects it
+        // by its tag and the mesh groups on both sides, else the one of the parameter file; both
+        // cells of the face see the same tag and groups, and take the same flux
+        std::optional<std::size_t> rule;
+        // the forms of the flux that the cells of the face take, of either side
+        bool weightAdjustedFace = weightAdjusted;
+        bool interfaceFluxFace = InterfaceFlux<Cfg>;
+        if (regular) {
+          const auto& neighbor = secondaryInformation[cell].faceNeighbors[side];
+          rule = parameters.fluxRuleOf(static_cast<std::uint32_t>(elements[meshId].faultTags[side]),
+                                       secondaryInformation[cell].group,
+                                       ltsStorage.lookup<LTS::SecondaryInformation>(neighbor).group,
+                                       nearFault);
+          weightAdjustedFace |= ltsStorage.lookup<LTS::CellInformation>(neighbor).weightAdjusted;
+          interfaceFluxFace |= hasInterfaceFlux(cellInformation[cell].neighborConfigIds[side]);
+        }
+        const auto& requested = parameters.fluxOfRule(rule, nearFault);
+
+        // counts a regular face by its flux (see logFluxes), or as one that keeps the Godunov flux
+        // whatever the run asks for: once, at the cell with the smaller global id, and not at the
+        // duplicates of the cell in the copy layer, or at its copies which hold other simulations
+        const auto countFace = [&](bool keepsGodunov) {
+          if (!regular) {
+            return;
+          }
+          const auto& neighborInformation = ltsStorage.lookup<LTS::SecondaryInformation>(
+              secondaryInformation[cell].faceNeighbors[side]);
+          if (secondaryInformation[cell].globalId < neighborInformation.globalId &&
+              secondaryInformation[cell].duplicate == 0 && secondaryInformation[cell].copyId == 0) {
+            const auto slot = keepsGodunov ? faceCounts.size() - 1 : faceCountSlot(rule, nearFault);
+#pragma omp atomic
+            ++faceCounts[slot];
+          }
+        };
+
+        // A solver whose cells transport more than their state builds the pair of matrices of a
+        // face from the flux of the face normal, as there is no Godunov state of what it
+        // transports (SolverSetup::assembleTabulatedFaceFlux): the constant half into the local
+        // flux solver, the dissipation of the two wave families into the neighboring one and into
+        // the data of the solver, as much of either as the flux of the face has.
+        if constexpr (kernels::FluxSolverFromTable<Cfg>) {
+          using Setup = seissol::model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>;
+          const bool coupled = kernels::coupledFace<Cfg>(cellInformation[cell], side);
+          countFace(coupled);
+          if (coupled) {
+            // A neighbor of another medium: the face takes a corrector of its own, with the Godunov
+            // flux between the two materials, whatever the run asks for elsewhere, and reads none
+            // of the matrices.
+            dispatchConfig(cellInformation[cell].neighborConfigIds[side], [&](auto neighborCfg) {
+              using NeighborCfg = decltype(neighborCfg);
+              if constexpr (kernels::TakesCorrector<Cfg, NeighborCfg>) {
+                using FaceFlux = InterfaceFace<Cfg>;
+                // the outward normal; the weight of a cell that may be curved has the |J|
+                typename FaceFlux::Normals normals{};
+                if constexpr (CurvedParameters<Cfg>) {
+                  normals = FaceFlux::curvedNormals(
+                      *seissol::geometry::faceTransformOf(meshId, side, meshReader));
+                } else {
+                  normals = FaceFlux::straightNormals(normal, 2.0 * surface / (6.0 * volume));
+                }
+                assert(coupling[cell][side] != nullptr);
+                // (sealed, as a damaged solid has no pores, see model::sideConductance)
+                setCoupledFace<Cfg, NeighborCfg>(ltsStorage,
+                                                 faceSamples,
+                                                 StoragePosition(layer.id(), cell, 0),
+                                                 side,
+                                                 secondaryInformation[cell].faceNeighbors[side],
+                                                 cellInformation[cell].faceRelations[side],
+                                                 normals,
+                                                 0.0,
+                                                 coupling[cell][side]);
+              }
+            });
+            std::fill_n(localIntegration[cell].nApNm1[side], tensor::AplusT<Cfg>::size(), real{0});
+            std::fill_n(
+                neighboringIntegration[cell].nAmNm1[side], tensor::AminusT<Cfg>::size(), real{0});
+            continue;
+          }
+          // A face at the boundary takes the Rusanov flux with the run, and the Godunov flux where
+          // the run asks for any other: one with less damping would not hold its condition.
+          const auto setting = regular || requested.flux == parameters::NumericalFlux::Rusanov
+                                   ? requested
+                                   : parameters::FluxSetting{};
+          const auto mirror =
+              mirrorOfFace<Cfg>(cellInformation[cell].faceTypes[side],
+                                *geometry::faceTransformOf(meshId, side, meshReader),
+                                dirichletFaces,
+                                boundarySlots[cell][side]);
+          Setup::assembleTabulatedFaceFlux(cellInformation[cell].faceTypes[side],
+                                           side,
+                                           surface,
+                                           volume,
+                                           normal,
+                                           tangent1,
+                                           tangent2,
+                                           materialLocal,
+                                           *material[cell].neighbor[side],
+                                           mirror,
+                                           localIntegration[cell].nApNm1[side],
+                                           neighboringIntegration[cell].nAmNm1[side],
+                                           neighboringIntegration[cell].specific.nAmNm1Shear[side],
+                                           setting);
+          if constexpr (CurvedParameters<Cfg>) {
+            // where the cell may be curved, its corrector takes the flux of the face at the points
+            // of the face, with its normal and its scale there (the pair above is not read)
+            Setup::initializeCurvedFace(
+                side,
+                *seissol::geometry::faceTransformOf(meshId, side, meshReader),
+                materialLocal,
+                *material[cell].neighbor[side],
+                mirror,
+                setting,
+                &localIntegration[cell].specific);
+          }
+          continue;
+        }
 
         // Defines a rotation matrix for computing material properties in face-local coordinates
         // for anisotropy. It has no effect for isotropic materials.
@@ -393,6 +663,19 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                     couplingView(q, p) = static_cast<real>(map(q, p));
                   }
                 }
+                if constexpr (model::CarriesBackgroundStress<NeighborMaterialT>) {
+                  // the background stress that the damaged neighbor transports and the cell
+                  // does not, in a row of its own, which the conversion takes off (its stress
+                  // comes first in its canonical form, in Voigt order)
+                  const auto background = neighborMaterial.transportedBackground();
+                  for (Eigen::Index p = 0; p < map.cols(); ++p) {
+                    double contribution = 0;
+                    for (std::size_t j = 0; j < background.size(); ++j) {
+                      contribution += background[j] * map(static_cast<Eigen::Index>(j), p);
+                    }
+                    couplingView(map.rows(), p) = static_cast<real>(-contribution);
+                  }
+                }
                 interfaceState = true;
                 return;
               }
@@ -420,11 +703,6 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                 nLocalData, materialLocal, neighborMaterial, faceType, qGodLocal, qGodNeighbor);
           }
         });
-        liftedCoefficientMatrix<Cfg>(
-            seissol::model::getRotatedMaterialCoefficients(nLocalData, materialLocal),
-            weightAdjusted,
-            matATtilde);
-
         // Calculate transposed T and Tinv instead
         seissol::model::getFaceRotationMatrix<Cfg>(normal, tangent1, tangent2, matT, matTinv);
 
@@ -432,54 +710,9 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         // must be subtracted. The weight of a cell that may be curved has the |J| (see CurvedCell).
         const double fluxScale = -2.0 * surface / (Curvilinear<Cfg> ? 1.0 : 6.0 * volume);
 
-        const auto isSpecialBC = [&](std::int8_t side) {
-          const auto hasDRFace = [](const CellLocalInformation& ci) {
-            bool hasAtLeastOneDRFace = false;
-            for (size_t i = 0; i < Cell::NumFaces; ++i) {
-              if (ci.faceTypes[i] == FaceType::DynamicRupture) {
-                hasAtLeastOneDRFace = true;
-              }
-            }
-            return hasAtLeastOneDRFace;
-          };
-          const bool thisCellHasAtLeastOneDRFace = hasDRFace(cellInformation[cell]);
-          const auto& neighborID = secondaryInformation[cell].faceNeighbors[side];
-          const bool neighborBehindSideHasAtLeastOneDRFace =
-              neighborID != StoragePosition::NullPosition &&
-              hasDRFace(ltsStorage.lookup<LTS::CellInformation>(neighborID));
-          const bool adjacentDRFaceExists =
-              thisCellHasAtLeastOneDRFace || neighborBehindSideHasAtLeastOneDRFace;
-          return (cellInformation[cell].faceTypes[side] == FaceType::Regular) &&
-                 adjacentDRFaceExists;
-        };
-
         const auto wavespeedLocal = materialLocal.getMaxWaveSpeed();
         const auto wavespeedNeighbor = material[cell].neighbor[side]->getMaxWaveSpeed();
         const auto wavespeed = std::max(wavespeedLocal, wavespeedNeighbor);
-
-        // check if we're on a face that has an adjacent cell with DR face
-        const bool nearFault = isSpecialBC(side);
-        const bool regular = cellInformation[cell].faceTypes[side] == FaceType::Regular;
-        const bool dynamicRupture =
-            cellInformation[cell].faceTypes[side] == FaceType::DynamicRupture;
-
-        // the flux of a regular face: the one of the first rule of the face map that selects it
-        // by its tag and the mesh groups on both sides, else the one of the parameter file; both
-        // cells of the face see the same tag and groups, and take the same flux
-        std::optional<std::size_t> rule;
-        // the forms of the flux that the cells of the face take, of either side
-        bool weightAdjustedFace = weightAdjusted;
-        bool interfaceFluxFace = InterfaceFlux<Cfg>;
-        if (regular) {
-          const auto& neighbor = secondaryInformation[cell].faceNeighbors[side];
-          rule = parameters.fluxRuleOf(static_cast<std::uint32_t>(elements[meshId].faultTags[side]),
-                                       secondaryInformation[cell].group,
-                                       ltsStorage.lookup<LTS::SecondaryInformation>(neighbor).group,
-                                       nearFault);
-          weightAdjustedFace |= ltsStorage.lookup<LTS::CellInformation>(neighbor).weightAdjusted;
-          interfaceFluxFace |= hasInterfaceFlux(neighborConfig);
-        }
-        const auto& requested = parameters.fluxOfRule(rule, nearFault);
 
         const auto enforceGodunovBc =
             boundaryProperties(cellInformation[cell].faceTypes[side]).enforcesGodunovFlux;
@@ -496,19 +729,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
         const auto enforceGodunov =
             enforceGodunovBc || enforceGodunovEa || interfaceState || enforceGodunovWeight;
 
-        if (regular) {
-          const auto& neighborInformation = ltsStorage.lookup<LTS::SecondaryInformation>(
-              secondaryInformation[cell].faceNeighbors[side]);
-          // count each face once, at the cell with the smaller global id: not at the duplicates of
-          // the cell in the copy layer, or at its copies which hold other simulations
-          if (secondaryInformation[cell].globalId < neighborInformation.globalId &&
-              secondaryInformation[cell].duplicate == 0 && secondaryInformation[cell].copyId == 0) {
-            const auto slot =
-                enforceGodunov ? faceCounts.size() - 1 : faceCountSlot(rule, nearFault);
-#pragma omp atomic
-            ++faceCounts[slot];
-          }
-        }
+        countFace(enforceGodunov);
+
         // the states of this flux; a face that enforces the Godunov flux keeps it whole, and a
         // fault face has none of its own (see below)
         const auto setting =
@@ -535,7 +757,7 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           }
         }
 
-        if constexpr (NodalMaterial<Cfg>) {
+        if constexpr (NodalFlux<Cfg> || InterfaceFlux<Cfg>) {
           // the flux of the face at its points, from the material of both cells there
           using FaceFlux = InterfaceFace<Cfg>;
           auto& local = localIntegration[cell];
@@ -554,10 +776,8 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
             std::copy_n(matTData, tensor::T<Cfg>::size(), local.faceRotation[side]);
           }
 
-          std::array<model::MaterialOf<Cfg>, FluxFaceNodes<Cfg>> ownAtFace{};
-          std::copy_n(faceSamples.atFace<Cfg>(StoragePosition(layer.id(), cell, 0), side),
-                      FluxFaceNodes<Cfg>,
-                      ownAtFace.begin());
+          auto ownAtFace = ownMaterialAtFace<Cfg>(
+              faceSamples, materialLocal, StoragePosition(layer.id(), cell, 0), side);
 
           if (faceType != FaceType::Regular) {
             // no neighbor, or a fault, which supplies the flux
@@ -592,8 +812,15 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
                       regionBoundary));
               if constexpr (kernels::TakesCorrector<Cfg, NeighborCfg>) {
                 assert(coupling[cell][side] != nullptr && weightAdjusted);
-                FaceFlux::template setCoupled<NeighborCfg>(
-                    normals, ownAtFace, neighborMaterials, conductance, coupling[cell][side]);
+                setCoupledFace<Cfg, NeighborCfg>(ltsStorage,
+                                                 faceSamples,
+                                                 StoragePosition(layer.id(), cell, 0),
+                                                 side,
+                                                 secondaryInformation[cell].faceNeighbors[side],
+                                                 cellInformation[cell].faceRelations[side],
+                                                 normals,
+                                                 conductance,
+                                                 coupling[cell][side]);
               } else if constexpr (Cfg::NumSimulations != NeighborCfg::NumSimulations ||
                                    !model::SameFamily<MaterialT, NeighborMaterialT>) {
                 // (all configurations of a run fuse the same number of simulations)
@@ -647,77 +874,46 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
           }
         }
 
-        runtime::kernel::computeFluxSolverLocal localKrnl;
-        localKrnl.fluxScale = fluxScale;
-        localKrnl.AplusT =
-            runtime::init::AplusT::view(Variant, localIntegration[cell].nApNm1[side]);
-        localKrnl.QgodLocal = runtime::init::QgodLocal::view(Variant, localStateData);
-        localKrnl.QcorrLocal = runtime::init::QcorrLocal::view(Variant, rusanovPlusData);
-        localKrnl.T = runtime::init::T::view(Variant, matTData);
-        localKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
-        localKrnl.star(0) = runtime::init::star::view(Variant, 0, matATtildeData);
-        localKrnl.execute(Variant);
-
-        runtime::kernel::computeFluxSolverNeighbor neighKrnl;
-        neighKrnl.fluxScale = fluxScale;
-        neighKrnl.AminusT =
-            runtime::init::AminusT::view(Variant, neighboringIntegration[cell].nAmNm1[side]);
-        neighKrnl.QgodNeighbor = runtime::init::QgodNeighbor::view(Variant, qGodNeighborData);
-        neighKrnl.QcorrNeighbor = runtime::init::QcorrNeighbor::view(Variant, rusanovMinusData);
-        neighKrnl.T = runtime::init::T::view(Variant, matTData);
-        neighKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
-        neighKrnl.star(0) = runtime::init::star::view(Variant, 0, matATtildeData);
-        if (boundaryProperties(cellInformation[cell].faceTypes[side]).usesFaceAlignedGhostState) {
-          // the identity, in the layout it has as a tensor of its own
-          neighKrnl.Tinv = runtime::init::identityT::view(Variant, init::identityT<Cfg>::Values);
-        }
-        if (hasExteriorOperator(cellInformation[cell].faceTypes[side])) {
-          neighKrnl.execute(Variant);
-        } else {
-          std::fill_n(
-              neighboringIntegration[cell].nAmNm1[side], tensor::AminusT<Cfg>::size(), real{0});
-        }
-
-        // where the corrector reads what the face carries at its points for the cell's own side,
-        // the local flux solver of a face whose condition folds into it keeps what the fold adds
-        // alone, which the local integral applies apart (appliesFoldApart)
-        if (appliesFoldApart<Cfg>(cellInformation[cell].faceTypes[side])) {
-          std::fill_n(localIntegration[cell].nApNm1[side], tensor::AplusT<Cfg>::size(), real{0});
-        }
-
         // Where the cell may be curved, no condition folds into a matrix per face
         // (LocalBoundary::applyToCurvedFace).
-        if (!Curvilinear<Cfg> && cellInformation[cell].faceTypes[side] == FaceType::Dirichlet) {
-          // the Dirichlet map is constant over the face, so it becomes part of
-          // the local flux solver; what is left of the boundary condition is
-          // the constant offset
-          runtime::kernel::foldDirichlet foldKrnl;
-          foldKrnl.AplusT =
-              runtime::init::AplusT::view(Variant, localIntegration[cell].nApNm1[side]);
-          foldKrnl.AminusT =
-              runtime::init::AminusT::view(Variant, neighboringIntegration[cell].nAmNm1[side]);
-          foldKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
+        const real* dirichletMap = nullptr;
+        if (!Curvilinear<Cfg> && faceType == FaceType::Dirichlet) {
           if (dirichletFaces == nullptr) {
             logError() << "A Dirichlet face needs the data of its condition, which this setup of "
                           "the cells does not have.";
           }
-          foldKrnl.dirichletMap = runtime::init::dirichletMap::view(
-              Variant, dirichletFaces[boundarySlots[cell][side]].dirichletMap);
-          foldKrnl.execute(Variant);
+          dirichletMap = dirichletFaces[boundarySlots[cell][side]].dirichletMap;
         }
 
-        if (!Curvilinear<Cfg> &&
-            cellInformation[cell].faceTypes[side] == FaceType::FreeSurfaceGravity) {
-          // the free-surface-gravity map is constant over the face, so it becomes
-          // part of the local flux solver; what is left of the boundary condition
-          // is the displacement-driven offset
-          runtime::kernel::foldFreeSurfaceGravity foldKrnl;
-          foldKrnl.AplusT =
-              runtime::init::AplusT::view(Variant, localIntegration[cell].nApNm1[side]);
-          foldKrnl.AminusT =
-              runtime::init::AminusT::view(Variant, neighboringIntegration[cell].nAmNm1[side]);
-          foldKrnl.Tinv = runtime::init::Tinv::view(Variant, matTinvData);
-          foldKrnl.execute(Variant);
+        // The pair of the face from these states, and what a condition of the face that is
+        // constant over it folds into the pair. The setups of the linear solvers run its kernels
+        // (GodunovFaceFluxSetup), which only their configurations have; a solver with a table of
+        // its own for the pair does not get here (see above), and its star matrices are no
+        // coefficient matrix to lift.
+        if constexpr (!kernels::FluxSolverFromTable<Cfg>) {
+          // the coefficient matrix of the face normal in the frame of the face, lifted
+          real matATtildeData[tensor::star<Cfg>::size(0)]{};
+          auto matATtilde = init::star<Cfg>::template view<0>::create(matATtildeData);
+          liftedCoefficientMatrix<Cfg>(
+              seissol::model::getRotatedMaterialCoefficients(nLocalData, materialLocal),
+              weightAdjusted,
+              matATtilde);
+          seissol::model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>::
+              assembleGodunovFaceFlux(
+                  faceType,
+                  {.fluxScale = fluxScale,
+                   .localState = localStateData,
+                   .localCorrection = rusanovPlusData,
+                   .neighborState = qGodNeighborData,
+                   .neighborCorrection = rusanovMinusData,
+                   .rotation = matTData,
+                   .inverseRotation = matTinvData,
+                   .star = matATtildeData,
+                   .dirichletMap = dirichletMap,
+                   .faceAlignedGhostState = boundaryProperties(faceType).usesFaceAlignedGhostState,
+                   .exterior = hasExteriorOperator(faceType)},
+                  localIntegration[cell].nApNm1[side],
+                  neighboringIntegration[cell].nAmNm1[side]);
         }
       }
 
@@ -725,6 +921,12 @@ void initializeCellLocalMatricesOfLayer(LTS::Layer& layer,
 
       seissol::model::initializeSpecificLocalData<Cfg>(
           materialLocal, timeStepWidth, &localIntegration[cell].specific);
+      if constexpr (NodalParameters<Cfg>) {
+        // the material at the points the step evaluates the response at
+        seissol::model::SolverSetup<kernels::SolverOf<Cfg>, model::MaterialOf<Cfg>>::
+            initializeNodalParameters(layer.var<LTS::NodalMaterialData>(Cfg())[cell],
+                                      &localIntegration[cell].specific);
+      }
       if constexpr (NodalSourceDeviation<Cfg>) {
         // a system solved once per cell takes one source term, and the points bring in the rest
         seissol::model::splitSource<Cfg>(layer.var<LTS::NodalMaterialData>(Cfg())[cell],
@@ -782,7 +984,7 @@ void initializeCellLocalMatrices(const seissol::geometry::MeshReader& meshReader
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::LocalIntegration>().mask);
   assert(LayerMask(Ghost) == ltsStorage.info<LTS::NeighboringIntegration>().mask);
 
-  if (!AnyCurvilinear && meshReader.geometryOrder() > 1) {
+  if (!AnyMayBeCurved && meshReader.geometryOrder() > 1) {
     logError() << "The mesh has curved cells, but this build treats every cell as straight-sided. "
                   "A build with CURVILINEAR=ON takes them as they are.";
   }

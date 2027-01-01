@@ -57,6 +57,15 @@ CONFIGURATIONS |= {
     )
     for name, configuration in CONFIGURATIONS.items()
 }
+# A damaged solid, which has no fused simulations, and one way to form its operator.
+DAMAGED = {
+    "damage": ("damage", "nonlinearck", 3, 0),
+    "damage-nodal": ("damage", "nonlinearck", 3, 0, NODAL),
+    "damage-curved": (
+        *("damage", "nonlinearck", 3, 0),
+        ASSEMBLED | {"curvilinear": True},
+    ),
+}
 
 
 class Recorder:
@@ -79,9 +88,9 @@ class Recorder:
 
 
 def generated_kernels(directory, simulations=1, names=(*CONFIGURATIONS,), features=()):
-    """The kernels of each of the CONFIGURATIONS in `names` by their names, for so many
-    fused simulations, and for a TensorForge with these features; `directory` takes what
-    generate.py writes."""
+    """The kernels of each of the CONFIGURATIONS or DAMAGED solids in `names` by their names,
+    for so many fused simulations, and for a TensorForge with these features; `directory`
+    takes what generate.py writes."""
     configs = directory / "configs.json"
     configs.write_text(
         json.dumps(
@@ -99,7 +108,7 @@ def generated_kernels(directory, simulations=1, names=(*CONFIGURATIONS,), featur
                 | (options[0] if options else {})
                 for name in names
                 for equations, solver, order, mechanisms, *options in [
-                    CONFIGURATIONS[name]
+                    (CONFIGURATIONS | DAMAGED)[name]
                 ]
             ]
         )

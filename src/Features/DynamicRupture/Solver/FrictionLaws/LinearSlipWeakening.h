@@ -153,6 +153,7 @@ class LinearSlipWeakening {
         common::SlipRateSolution<Cfg> solution{};
         common::solveSlipRate<Cfg>(impAndEta,
                                    impedanceMatrices,
+                                   ctx.faultStresses,
                                    pointIndex,
                                    totalTraction1,
                                    totalTraction2,
@@ -168,12 +169,14 @@ class LinearSlipWeakening {
       } else {
         const real eta = common::projectEta<Cfg>(impAndEta,
                                                  impedanceMatrices,
+                                                 ctx.faultStresses,
                                                  pointIndex,
                                                  totalTraction1,
                                                  totalTraction2,
                                                  absoluteTraction);
         const real invEta = common::projectInvEta<Cfg>(impAndEta,
                                                        impedanceMatrices,
+                                                       ctx.faultStresses,
                                                        pointIndex,
                                                        totalTraction1,
                                                        totalTraction2,
@@ -194,12 +197,14 @@ class LinearSlipWeakening {
 
       const auto [tU1, tU2] = common::matmulEta<Cfg>(impAndEta,
                                                      impedanceMatrices,
+                                                     ctx.faultStresses,
                                                      pointIndex,
                                                      ctx.data->slipRate1[ltsFace][pointIndex],
                                                      ctx.data->slipRate2[ltsFace][pointIndex]);
 
       const auto tUN = common::matmulEtaNormal<Cfg>(impAndEta,
                                                     impedanceMatrices,
+                                                    ctx.faultStresses,
                                                     pointIndex,
                                                     ctx.data->slipRate1[ltsFace][pointIndex],
                                                     ctx.data->slipRate2[ltsFace][pointIndex]);
@@ -385,8 +390,8 @@ class NoSpecialization {
   /**
    * d(strengthHook output) / d(its faultStrength argument).
    *
-   * Only needed for the anisotropic normal/shear coupling, where the fault strength depends on the
-   * slip rate of the sub-step through the normal stress. Has to be evaluated with the same
+   * Only needed where the impedance couples normal and shear, where the fault strength depends on
+   * the slip rate of the sub-step through the normal stress. Has to be evaluated with the same
    * localSlipRate and deltaT as the corresponding strengthHook call.
    */
   SEISSOL_HOSTDEVICE static real strengthHookSlope(real /*localSlipRate*/,

@@ -1,0 +1,33 @@
+<!--
+SPDX-FileCopyrightText: 2026 SeisSol Group
+
+SPDX-License-Identifier: BSD-3-Clause
+-->
+<memory_layouts>
+  <!-- The stiffness matrices carry the element geometry, which is sparse in
+       the reference element, and the recursion applies them once per
+       derivative. -->
+  <matrix name="kDivM(0)" sparse="True"/>
+  <matrix name="kDivM(1)" sparse="True"/>
+  <matrix name="kDivM(2)" sparse="True"/>
+
+  <matrix name="kDivMT(0)" sparse="True"/>
+  <matrix name="kDivMT(1)" sparse="True"/>
+  <matrix name="kDivMT(2)" sparse="True"/>
+
+  <!-- The operator the recursion transports by is assembled per step, and a
+       tensor a kernel writes into is stored by its bounding box rather than
+       by its pattern. Twenty-seven of the eighty-one entries carry a value:
+       nine the geometry a velocity feeds a strain with, eighteen the tangent
+       of the stress, where an isotropic modulus would leave three empty. -->
+
+  <!-- Face permutations and the restriction to a face. -->
+  <matrix name="rT(0)" sparse="True"/>
+  <matrix name="rT(1)" sparse="True"/>
+  <matrix name="rT(2)" sparse="True"/>
+  <matrix name="rT(3)" sparse="True"/>
+
+  <matrix name="fP(0)" sparse="True"/>
+  <matrix name="fP(1)" sparse="True"/>
+  <matrix name="fP(2)" sparse="True"/>
+</memory_layouts>

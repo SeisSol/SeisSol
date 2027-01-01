@@ -23,6 +23,7 @@
 #include "WavePropagation/Solver/FaultFluxLayout.h"
 #include "WavePropagation/Solver/MaterialOperators.h"
 #include "WavePropagation/Solver/Setup.h" // IWYU pragma: keep
+#include "WavePropagation/Solver/Solver.h"
 
 #include <algorithm>
 #include <array>
@@ -58,6 +59,11 @@ struct FaultBondMatrices {
  *
  * The side of a weight-adjusted cell lifts with the matrix without material instead, as its other
  * faces do (see liftedCoefficientMatrix).
+ *
+ * A solver whose flux is not the flux of a state (kernels::FluxSolverFromTable: a damaged solid)
+ * lifts the flux of what the friction imposed instead: an imposed traction enters the momentum of
+ * the cell, an imposed velocity its strain. The code generator writes that from tables of the
+ * build (drFluxSolverStatements), and the inverse density is all it takes of the material.
  */
 template <typename Cfg, typename MaterialT>
 void setMatrixFaultFlux(Real<Cfg>* target,
@@ -67,17 +73,25 @@ void setMatrixFaultFlux(Real<Cfg>* target,
                         const std::array<double, 36>& bond,
                         bool weightAdjusted = false) {
   constexpr auto Variant = configIdOf<Cfg>();
-  alignas(Alignment) std::array<Real<Cfg>, tensor::star<Cfg>::size(0)> star{};
-  auto viewStar = init::star<Cfg>::template view<0>::create(star.data());
-  liftedCoefficientMatrix<Cfg>(
-      seissol::model::getRotatedMaterialCoefficients(bond, material), weightAdjusted, viewStar);
-
   runtime::dynamicRupture::kernel::rotateFluxMatrix krnl;
   krnl.T = runtime::init::T::view(Variant, rotation);
   krnl.fluxSolver = runtime::init::fluxSolver::view(Variant, target);
   krnl.fluxScaleDR = fluxScale;
-  krnl.star(0) = runtime::init::star::view(Variant, 0, star.data());
-  krnl.execute(Variant);
+  if constexpr (kernels::FluxSolverFromTable<Cfg>) {
+    // (through a generic lambda, since only a build with such a solver has the member)
+    [&](auto& kernel) { kernel.rhoInv = 1.0 / material.getDensity(); }(krnl);
+    krnl.execute(Variant);
+  } else {
+    alignas(Alignment) std::array<Real<Cfg>, tensor::star<Cfg>::size(0)> star{};
+    auto viewStar = init::star<Cfg>::template view<0>::create(star.data());
+    liftedCoefficientMatrix<Cfg>(
+        seissol::model::getRotatedMaterialCoefficients(bond, material), weightAdjusted, viewStar);
+    // (likewise, since a build of damaged configurations alone has no kernel with the member)
+    [&](auto& kernel) {
+      kernel.star(0) = runtime::init::star::view(Variant, 0, star.data());
+    }(krnl);
+    krnl.execute(Variant);
+  }
 }
 
 /**
@@ -143,6 +157,39 @@ void setPointwiseFaultFlux(
       target[Layout::coefficientOffset(coefficient) + point] =
           static_cast<Real<Cfg>>(fluxScale[point] * value);
     }
+  }
+}
+
+/**
+ * The lift of one side of a fault face of the configuration `Cfg` where it reads two scales at each
+ * point (PointwiseFaultFlux without NodalFaultFlux: a damaged cell that may be curved, see the
+ * codegen damage.py, pointwiseFaultFlux): the rotation of each point back out of the coordinates of
+ * the fault, the scale of the point for the imposed velocity, and the same over `density` for the
+ * imposed traction. `fluxScale` carries the sign of the side and the surface Jacobian at the point,
+ * without the inverse Jacobian determinant of the cell, which the cell applies after its faces have
+ * lifted.
+ *
+ * `density` is the one of the cell, also where that of its material varies inside it: a damaged
+ * cell divides the stress by one density, in its volume and on its other faces, and so has to here
+ * for a uniform stress to be steady.
+ */
+template <typename Cfg>
+void setScaledPointwiseFaultFlux(
+    Real<Cfg>* target,
+    const Real<Cfg>* rotation,
+    const std::array<double, dr::misc::NumBoundaryGaussPoints<Cfg>>& fluxScale,
+    double density) {
+  using Layout = kernels::FaultFluxLayout<Cfg>;
+  static_assert(!PointwiseFaultFlux<Cfg> || NodalFaultFlux<Cfg> ||
+                    PointwiseFaultFluxCount<Cfg> == 2,
+                "The lift of a damaged cell that may be curved reads two scales per point.");
+
+  std::fill_n(target, Layout::Size, static_cast<Real<Cfg>>(0));
+  std::copy_n(rotation, Layout::RotationSize, target + Layout::RotationOffset);
+  for (std::size_t point = 0; point < dr::misc::NumBoundaryGaussPoints<Cfg>; ++point) {
+    target[Layout::coefficientOffset(0) + point] = static_cast<Real<Cfg>>(fluxScale[point]);
+    target[Layout::coefficientOffset(1) + point] =
+        static_cast<Real<Cfg>>(fluxScale[point] / density);
   }
 }
 

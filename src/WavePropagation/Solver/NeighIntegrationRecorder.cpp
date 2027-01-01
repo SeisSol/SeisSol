@@ -25,6 +25,8 @@
 #include "WavePropagation/Physics/Common.h"
 #include "WavePropagation/Physics/OperatorLayout.h"
 #include "WavePropagation/Solver/ConfigBoundary.h"
+#include "WavePropagation/Solver/FaceTraces.h"
+#include "WavePropagation/Solver/Solver.h"
 #include "WavePropagation/Solver/SolverBatches.h"
 #include "WavePropagation/Solver/SolverSelector.h"
 #include "WavePropagation/Solver/Storage.h"
@@ -144,8 +146,8 @@ void NeighIntegrationRecorder<Cfg>::recordConfigBoundaryFace(std::size_t cell, s
         found = canonicalRegistry_.emplace(neighborBuffer, canonical).first;
       }
 
-      // converted into the configuration of the layer, or for a companion into what the corrector
-      // of the face reads
+      // converted into the configuration of the layer, or into what the corrector that the face has
+      // of its own reads
       constexpr auto Family = kernels::FamilyOf<NeighborCfg>;
       auto* converted = static_cast<real*>(
           allocateConfigBoundaryScratch(kernels::neighborTraceSize<Cfg>() * sizeof(real)));
@@ -239,6 +241,71 @@ void NeighIntegrationRecorder<Cfg>::recordConfigBoundaryBatches() {
 
 template <typename Cfg>
 void NeighIntegrationRecorder<Cfg>::recordFaceCorrectors() {
+  if constexpr (kernels::FusesFaces<Cfg>) {
+    recordFusedFaceCorrectors();
+  } else {
+    recordFaceCorrectorsByFace();
+  }
+}
+
+template <typename Cfg>
+void NeighIntegrationRecorder<Cfg>::recordFaceCorrectorsByFace() {
+  auto* faceTraces = currentLayer_->var<LTS::FaceTracesDevice>(Cfg());
+  const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
+
+  // The kernels of a face take one face as a member of their family: a batch per face
+  // (kernels::internal::runFaceBatches) of the cells that apply a corrector there, with their own
+  // integration data and that of their neighbors, where the operands of the face are. A fault face
+  // takes no corrector where the solver says so (kernels::CorrectsFaultFaces), and a face towards a
+  // medium of another kind one of its own (kernels::CoupledCorrector).
+  using PerFace = std::array<std::vector<real*>, Cell::NumFaces>;
+  PerFace tracePtrs{};
+  PerFace neighborTracePtrs{};
+  PerFace fluxTargetPtrs{};
+  PerFace localPtrs{};
+  PerFace neighborPtrs{};
+
+  const auto size = currentLayer_->size();
+  // what the faces of a cell lift into, see fluxTargetOf
+  std::vector<real*> targets(size);
+  for (std::size_t cell = 0; cell < size; ++cell) {
+    auto data = currentLayer_->cellRef<Cfg>(cell, AllocationPlace::Device);
+    targets[cell] = fluxTargetOf<Cfg>(*currentLayer_, cell);
+    for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+      const auto type = cellInformation[cell].faceTypes[face];
+      if (!appliesFaceCorrector<Cfg>(type) ||
+          (!kernels::CorrectsFaultFaces<Cfg> && type == FaceType::DynamicRupture) ||
+          coupledTraces_[cell][face] != nullptr) {
+        continue;
+      }
+      tracePtrs[face].push_back(faceTraces[cell][face]);
+      neighborTracePtrs[face].push_back(neighborTraces_[cell][face]);
+      fluxTargetPtrs[face].push_back(targets[cell]);
+      localPtrs[face].push_back(
+          reinterpret_cast<real*>(&data.template get<LTS::LocalIntegration>()));
+      neighborPtrs[face].push_back(
+          reinterpret_cast<real*>(&data.template get<LTS::NeighboringIntegration>()));
+    }
+  }
+
+  for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
+    if (tracePtrs[face].empty()) {
+      continue;
+    }
+    const ConditionalKey key(*KernelNames::FaceCorrector, *ComputationKind::None, face);
+    checkKey(key);
+    auto& entry = (*currentTable_)[key];
+    entry.set(inner_keys::Wp::Id::FaceTrace, tracePtrs[face]);
+    entry.set(inner_keys::Wp::Id::FaceTraceNeighbor, neighborTracePtrs[face]);
+    entry.set(inner_keys::Wp::Id::FluxTarget, fluxTargetPtrs[face]);
+    entry.set(inner_keys::Wp::Id::LocalIntegrationData, localPtrs[face]);
+    entry.set(inner_keys::Wp::Id::NeighborIntegrationData, neighborPtrs[face]);
+  }
+  recordCoupledCorrectors(targets);
+}
+
+template <typename Cfg>
+void NeighIntegrationRecorder<Cfg>::recordFusedFaceCorrectors() {
   auto* faceTraces = currentLayer_->var<LTS::FaceTracesDevice>(Cfg());
   const auto* cellInformation = currentLayer_->var<LTS::CellInformation>();
   real* zeroTrace = currentLayer_->var<LTS::ZeroFaceTrace>(Cfg(), AllocationPlace::Device);

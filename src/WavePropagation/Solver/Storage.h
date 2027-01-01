@@ -207,7 +207,7 @@ inline void addWavePropagation(Storage& storage, const SimulationSettings& setti
                         allocationModeWP(AllocationPreset::Dofs));
 
   // what the solvers keep for themselves
-  addSolverStorage(storage);
+  addSolverStorage(storage, settings);
 
   storage.add<FaceNeighbors>(
       LayerMask(Ghost), Alignment, allocationModeWP(AllocationPreset::TimedofsConstant), true);

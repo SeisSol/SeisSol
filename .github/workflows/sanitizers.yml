@@ -26,7 +26,8 @@ jobs:
   #
   # Both run all tests but the convergence cases, which run what the smoke cases run, for more
   # steps. The address sanitizer and UBSan run with GCC, in the configurations of the set
-  # ci-sanitize. The thread sanitizer runs with Clang, whose OpenMP runtime tells it how its threads
+  # ci-sanitize, in those of the set ci-interaction, and in a damaged configuration alone, which no
+  # other job builds. The thread sanitizer runs with Clang, whose OpenMP runtime tells it how its threads
   # synchronize (Archer), in one configuration; there, a run of several ranks communicates in a
   # thread of its own, and every run writes its output from a thread of its own, which no other
   # job of the CI does.
@@ -66,6 +67,18 @@ jobs:
             configs: ci-interaction
             dr-quad-rule: dunavant
             testing-generated: 'OFF'
+            threads: false
+          - name: damage
+            sanitizers: address;undefined
+            cc: gcc
+            cxx: g++
+            cxx-flags: -D_GLIBCXX_ASSERTIONS
+            # a build of damaged configurations alone, which the other sets do not have: the code
+            # that all configurations share names no kernel that only the linear solvers have
+            # (docs/damage.rst)
+            configs: damage-o4-f64
+            dr-quad-rule: dunavant
+            testing-generated: 'ON'
             threads: false
           - name: thread
             sanitizers: thread

@@ -79,7 +79,7 @@ struct RateAndStateStep {
   /// direction dependent, as the three below
   PointValues<Cfg, Type> etaInv{};
   PointValues<Cfg, Type> etaNormal{};
-  /// unit slip direction; equals the normalized trial traction unless the impedance is anisotropic
+  /// unit slip direction; equals the normalized trial traction unless the impedance is coupled
   PointValues<Cfg, Type> slipDirection1{};
   PointValues<Cfg, Type> slipDirection2{};
 };
@@ -256,6 +256,7 @@ class RateAndState {
 
       step.etaInv[pointIndex] = common::projectInvEta<Cfg>(impAndEta,
                                                            impedanceMatrices,
+                                                           ctx.faultStresses,
                                                            pointIndex,
                                                            totalTraction1,
                                                            totalTraction2,
@@ -263,6 +264,7 @@ class RateAndState {
 
       step.etaNormal[pointIndex] = common::projectEtaNormal<Cfg>(impAndEta,
                                                                  impedanceMatrices,
+                                                                 ctx.faultStresses,
                                                                  pointIndex,
                                                                  totalTraction1,
                                                                  totalTraction2,
@@ -319,6 +321,7 @@ class RateAndState {
 
         const real etaProj = common::projectEta<Cfg>(impAndEta,
                                                      impedanceMatrices,
+                                                     ctx.faultStresses,
                                                      pointIndex,
                                                      step.slipDirection1[pointIndex],
                                                      step.slipDirection2[pointIndex],
@@ -328,6 +331,7 @@ class RateAndState {
 
         const auto [updated1, updated2] = common::updateSlipDirection<Cfg>(impAndEta,
                                                                            impedanceMatrices,
+                                                                           ctx.faultStresses,
                                                                            pointIndex,
                                                                            strength,
                                                                            slipRate,
@@ -342,10 +346,20 @@ class RateAndState {
 
         step.absoluteShearTraction[pointIndex] = n1 * totalTraction1 + n2 * totalTraction2;
 
-        step.etaInv[pointIndex] = common::projectInvEta<Cfg>(
-            impAndEta, impedanceMatrices, pointIndex, n1, n2, static_cast<real>(1.0));
-        step.etaNormal[pointIndex] = common::projectEtaNormal<Cfg>(
-            impAndEta, impedanceMatrices, pointIndex, n1, n2, static_cast<real>(1.0));
+        step.etaInv[pointIndex] = common::projectInvEta<Cfg>(impAndEta,
+                                                             impedanceMatrices,
+                                                             ctx.faultStresses,
+                                                             pointIndex,
+                                                             n1,
+                                                             n2,
+                                                             static_cast<real>(1.0));
+        step.etaNormal[pointIndex] = common::projectEtaNormal<Cfg>(impAndEta,
+                                                                   impedanceMatrices,
+                                                                   ctx.faultStresses,
+                                                                   pointIndex,
+                                                                   n1,
+                                                                   n2,
+                                                                   static_cast<real>(1.0));
       });
     }
   }
@@ -524,6 +538,7 @@ class RateAndState {
 
       const real eta = common::projectEta<Cfg>(impAndEta,
                                                impedanceMatrices,
+                                               ctx.faultStresses,
                                                pointIndex,
                                                step.slipDirection1[pointIndex],
                                                step.slipDirection2[pointIndex],
@@ -535,8 +550,8 @@ class RateAndState {
       ctx.data->slipRate1[ltsFace][pointIndex] = slipRate1;
       ctx.data->slipRate2[ltsFace][pointIndex] = slipRate2;
 
-      const auto [tU1, tU2] =
-          common::matmulEta<Cfg>(impAndEta, impedanceMatrices, pointIndex, slipRate1, slipRate2);
+      const auto [tU1, tU2] = common::matmulEta<Cfg>(
+          impAndEta, impedanceMatrices, ctx.faultStresses, pointIndex, slipRate1, slipRate2);
 
       // calculate traction
       // note that the normal stress written here is the *dynamic* normal traction, i.e. in the
@@ -549,7 +564,7 @@ class RateAndState {
         ctx.tractionResults.normalStress[pointIndex] =
             ctx.faultStresses.normalStress[pointIndex] -
             common::matmulEtaNormal<Cfg>(
-                impAndEta, impedanceMatrices, pointIndex, slipRate1, slipRate2);
+                impAndEta, impedanceMatrices, ctx.faultStresses, pointIndex, slipRate1, slipRate2);
         ctx.tractionResults.fluidPressure[pointIndex] =
             ctx.faultStresses.fluidPressure[pointIndex] -
             common::matmulEtaPressure<Cfg>(impedanceMatrices, pointIndex, slipRate1, slipRate2);

@@ -83,6 +83,13 @@ struct SolverIs {
 template <typename Cfg>
 struct SupportsDynamicRupture : std::bool_constant<model::MaterialOf<Cfg>::SupportsDR> {};
 
+template <typename Cfg>
+struct LinearSolver : std::bool_constant<Cfg::Solver != SolverType::NonLinearCK> {};
+
+template <typename Cfg>
+struct LinearDynamicRupture
+    : std::bool_constant<SupportsDynamicRupture<Cfg>::value && LinearSolver<Cfg>::value> {};
+
 #define SEISSOL_TEST_CONFIG_ENTRY(Cfg) , Cfg
 using MaterialConfigs =
     TupleTail<std::tuple<void SEISSOL_FOR_EACH_MATERIAL(SEISSOL_TEST_CONFIG_ENTRY)>>::Type;
@@ -105,6 +112,18 @@ using ConfigsOfSolver = ConfigsWhere<internal::SolverIs<Type>::template Pred>;
 
 /// The configurations built into the executable whose material supports dynamic rupture.
 using DynamicRuptureConfigs = ConfigsWhere<internal::SupportsDynamicRupture>;
+
+/// The configurations built into the executable whose solver is linear in the state: those of a
+/// Godunov state, of the flux solvers built from it and of the operators a cell carries assembled
+/// (the nonlinear solver forms its operators per step and its flux from a table, see NonLinearCK).
+using LinearConfigs = ConfigsWhere<internal::LinearSolver>;
+
+/// The configurations built into the executable with faults whose solver is linear in the state:
+/// the Riemann problem of a fault face is the one of its materials, with one impedance for the face
+/// (or one per point, where the material varies inside a cell) and the lift of the flux of a state.
+/// The damaged material forms its impedance per point and timestep from the state there
+/// (dr::NodalImpedance), and lifts the flux of what the friction imposed.
+using LinearDynamicRuptureConfigs = ConfigsWhere<internal::LinearDynamicRupture>;
 
 /// The first configuration of each material built into the executable (SEISSOL_FOR_EACH_MATERIAL);
 /// for the tests of a material, `model::MaterialOf<Cfg>`.
