@@ -49,6 +49,11 @@ class LoopStatistics {
   /// adds a loop that took `time` seconds (e.g. on a device, see DeviceTimer)
   void addTime(unsigned region, unsigned numIterations, unsigned subRegion, double time);
 
+  /// Adds loops that nobody has timed, but that take about `time` seconds each: they count for the
+  /// time of the kernels, but not for the regression.
+  void addUntimed(
+      unsigned region, unsigned numIterations, unsigned subRegion, std::size_t loops, double time);
+
   void reset();
 
   /**
@@ -66,7 +71,7 @@ class LoopStatistics {
   [[nodiscard]] const std::string& regionName(unsigned region) const {
     return regions_[region].name;
   }
-  [[nodiscard]] double regionTime(unsigned region) const { return regions_[region].variables.y; }
+  [[nodiscard]] double regionTime(unsigned region) const { return regions_[region].time(); }
 
   /**
    * @brief Keeps the time of the loops per layer as well, from now on: the sub-region of a loop of
@@ -117,11 +122,22 @@ class LoopStatistics {
     unsigned long long n = 0;
   };
 
+  /// The loops of a region that nobody has timed: how many, over how many elements, and for how
+  /// long, in seconds.
+  struct Untimed {
+    double loops = 0;
+    double iterations = 0;
+    double time = 0;
+  };
+
   /// A region, with what its loops on this rank have summed up to.
   struct Region {
     std::string name;
     bool includeInSummary;
     StatisticVariables variables;
+    Untimed untimed;
+
+    [[nodiscard]] double time() const { return variables.y + untimed.time; }
 
     Region(std::string name, bool includeInSummary);
   };

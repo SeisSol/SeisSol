@@ -232,7 +232,8 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRuptureDevice(
 
   SCOREP_USER_REGION("computeDynamicRupture", SCOREP_USER_REGION_TYPE_FUNCTION)
 
-  const auto loop = deviceLoops_.begin(streamRuntime_.stream());
+  const auto loop = deviceLoops_.beginLoop(
+      streamRuntime_.stream(), regionComputeDynamicRupture_, ct_.stepsSinceLastSync);
 
   if (layerData.size() > 0) {
     // compute space time interpolation part

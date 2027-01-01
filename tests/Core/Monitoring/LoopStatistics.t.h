@@ -220,6 +220,35 @@ TEST_CASE("LoopStatistics summary" * doctest::test_suite("monitoring")) {
   }
 }
 
+TEST_CASE("LoopStatistics summary with loops that were not timed" *
+          doctest::test_suite("monitoring")) {
+  seissol::LoopStatistics ls;
+  ls.addRegion("work");
+  const unsigned work = ls.getRegion("work");
+
+  // time = 0.5 s + 0.01 s per iteration; the short loops got timed once in ten times
+  ls.addTime(work, 100, 0, 1.5);
+  ls.addTime(work, 300, 1, 3.5);
+  ls.addTime(work, 200, 2, 2.5);
+  ls.addUntimed(work, 100, 0, 9, 1.5);
+
+  const auto summary = ls.printSummary(seissol::Mpi::mpi.comm());
+  if (seissol::Mpi::mpi.rank() == 0) {
+    const double ranks = seissol::Mpi::mpi.size();
+    const auto* regions = summary.find("regions");
+    REQUIRE(regions != nullptr);
+    const auto* entry = regions->find("work");
+    REQUIRE(entry != nullptr);
+    CHECK(entry->find("time")->find("sum")->asDouble() == doctest::Approx(21.0 * ranks));
+    CHECK(entry->find("iterations")->asDouble() == 1500.0 * ranks);
+    CHECK(entry->find("loops")->asDouble() == 12.0 * ranks);
+    CHECK(entry->find("samples")->asDouble() == 3.0 * ranks);
+    CHECK(entry->find("regression")->find("constant")->asDouble() == doctest::Approx(0.5));
+    CHECK(entry->find("regression")->find("perElement")->asDouble() == doctest::Approx(0.01));
+    CHECK(summary.find("total")->find("max")->asDouble() == doctest::Approx(21.0));
+  }
+}
+
 TEST_CASE("LoopStatistics layer times" * doctest::test_suite("monitoring")) {
   seissol::LoopStatistics ls;
   ls.addRegion("work");
@@ -265,7 +294,23 @@ TEST_CASE("LoopStatistics layer times" * doctest::test_suite("monitoring")) {
 
   SUBCASE("A loop without iterations does not count") {
     ls.addTime(work, 0, 4, 9.0);
+    ls.addUntimed(work, 0, 4, 3, 9.0);
     CHECK(ls.layerTime(work, 4) == 0.0);
+    CHECK(ls.regionTime(work) == doctest::Approx(1.0));
+  }
+
+  SUBCASE("Loops that were not timed take as long as the others") {
+    ls.addTime(work, 10, 3, 50.0);
+    ls.addTime(work, 10, 3, 1.0);
+    ls.addTime(work, 10, 3, 1.0);
+    ls.addUntimed(work, 10, 3, 7, 1.5);
+    const auto loops = ls.layerLoops(work, 3);
+    CHECK(loops.time == doctest::Approx(1.0));
+    CHECK(loops.loops == 10);
+    CHECK(ls.layerTime(work, 3) == doctest::Approx(10.0));
+    // (with the loop from before recordLayers())
+    CHECK(ls.regionTime(work) == doctest::Approx(63.5));
+    CHECK(ls.kernelTime() == doctest::Approx(63.5));
   }
 
   SUBCASE("reset forgets the layers") {

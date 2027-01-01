@@ -138,14 +138,22 @@ Currently, that is only CUDA; we recommend to check the respective guides for av
 (generally, Hopper or newer should always support it; and Ampere slightly restricted).
 Disabled by default, and currently requires ``SEISSOL_USM=0`` and ``SEISSOL_USM_MPI=0``.
 
-``SEISSOL_DEVICE_LOOP_STATISTICS`` decides whether the work enqueued on the GPU gets timed: the loops of the clusters
+``SEISSOL_DEVICE_LOOP_STATISTICS`` decides which work enqueued on the GPU gets timed: the loops of the clusters
 for the loop statistics of the run summary (see :ref:`run-summary`), and the replays of super-timesteps, all for
 the activity of the device (see :ref:`activity`). A pair of events goes around each piece of work on its stream (with
 CUDA and HIP, but with HSA queues only with ``DEVICE_HSA_QUEUE_TIMING=1``, see :ref:`gpu-time-stepping`; with SYCL, by global timestamps of the device where SYCL runs on Level Zero and the Device library has
 found Level Zero at build time, else where it is built with ``ENABLE_PROFILING_MARKERS=ON`` or the device has
 profiling tags, as Intel GPUs with oneAPI; otherwise, the time of the kernels is not known, and the summary says so).
-On by default; each timed loop costs two records of events.
-``SEISSOL_DEVICE_LOOP_STATISTICS=0`` leaves the work on the GPU out of the statistics.
+The two events around a loop take the GPU a few microseconds, as long as some of the loops of small clusters themselves.
+Where a cluster with few cells and a small time step holds up the others, timing all loops makes the run slower. So there are three settings:
+
+* ``sample``, the default: the GPU times the loops that take 500 µs or more on average, and those of the clusters with a time step of at
+  least 16 steps of the smallest time cluster. It times the others only in windows of 16 such steps, one window out of 16 (or of
+  fewer in short epochs), and at the start and the end of an epoch. The loops outside of the windows count for the statistics with the
+  mean time of those inside, and the activity of the device is estimated from the windows. The run summary says which share of the
+  loops got timed.
+* ``all``: the GPU times each loop. It does so as well while a trace gets recorded (see :ref:`trace`).
+* ``0``: it times nothing, and the work on the GPU is left out of the statistics.
 
 ``SEISSOL_KEEP_DERIVATIVES`` decides which cells write out the time derivatives that the predictor computes. Few of these
 derivatives are read afterwards: those of the cells with a neighbor of a smaller time step, at a fault, or at a free surface

@@ -10,9 +10,18 @@
 #include "Core/Parallel/Trace.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
+#include <limits>
+#include <map>
+#include <numbers>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <utils/stringutils.h>
 #include <vector>
 
 #ifdef ACL_DEVICE
@@ -22,10 +31,7 @@
 #include <Device/device.h>
 #include <array>
 #include <chrono>
-#include <map>
 #include <memory>
-#include <string>
-#include <string_view>
 #include <utils/logger.h>
 #endif
 
@@ -35,13 +41,87 @@ namespace {
 #ifdef ACL_DEVICE
 device::AbstractAPI& api() { return device::DeviceInstance::instance().api(); }
 #endif
+
+using Ranges = std::vector<std::pair<double, double>>;
+
+/**
+ * The part of a window in which all work of its sources is known. Each source is some time behind
+ * the host, which decides what gets timed: its window lasts from its first work in it to the end
+ * of its last one. The few pieces of work of a source that is slower than the others do not tell
+ * where its window begins and ends, and the work that it lacks does not matter much either.
+ */
+std::pair<double, double> commonRange(const std::vector<DeviceTimeline::Interval>& intervals) {
+  struct Source {
+    double from{std::numeric_limits<double>::max()};
+    double to{std::numeric_limits<double>::lowest()};
+    std::size_t count{0};
+  };
+  std::map<const void*, Source> sources;
+  Source all;
+  for (const auto& interval : intervals) {
+    for (auto* source : {&sources[interval.source], &all}) {
+      source->from = std::min(source->from, interval.from);
+      source->to = std::max(source->to, interval.to);
+      ++source->count;
+    }
+  }
+  constexpr std::size_t FewPieces = 4;
+  auto common = std::pair{all.from, all.to};
+  for (const auto& [_, source] : sources) {
+    if (source.count >= FewPieces) {
+      common.first = std::max(common.first, source.from);
+      common.second = std::min(common.second, source.to);
+    }
+  }
+  return common.first < common.second ? common : std::pair{all.from, all.to};
+}
 } // namespace
 
 DeviceTimeline::~DeviceTimeline() { release(); }
 
-void DeviceTimeline::setUp(bool available, bool enabled) {
+std::optional<DeviceTimeline::Timing> DeviceTimeline::timingOf(const std::string& setting) {
+  auto value = setting;
+  utils::StringUtils::toLower(value);
+  utils::StringUtils::trim(value);
+  const auto isOneOf = [&](std::initializer_list<std::string_view> names) {
+    return std::ranges::find(names, value) != names.end();
+  };
+  if (isOneOf({"sample", "1", "on", "yes", "true"})) {
+    return Timing::Sample;
+  }
+  if (isOneOf({"0", "off", "no", "false"})) {
+    return Timing::Off;
+  }
+  if (value == "all") {
+    return Timing::All;
+  }
+  return {};
+}
+
+long DeviceTimeline::windowDistance(long ticks) {
+  return std::clamp(ticks / (MinWindows * WindowTicks), 1L, MaxWindowDistance);
+}
+
+std::optional<std::size_t> DeviceTimeline::windowAt(long tick, long distance) {
+  const long window = tick / WindowTicks;
+  const long turn = window / distance;
+  // the multiples of the golden ratio spread evenly, whatever the periods of the clusters are
+  const double position = static_cast<double>(turn + 1) * std::numbers::phi;
+  const auto taken =
+      static_cast<long>((position - std::floor(position)) * static_cast<double>(distance));
+  if (window % distance != taken) {
+    return {};
+  }
+  return static_cast<std::size_t>(turn);
+}
+
+void DeviceTimeline::setUp(bool available, Timing timing) {
   available_ = available;
-  enabled_ = enabled;
+  timing_ = timing;
+}
+
+bool DeviceTimeline::sampling() const {
+  return timing_ == Timing::Sample && windowDistance_ > 1 && !monitoring::Trace::recording();
 }
 
 void DeviceTimeline::startKernelTrace([[maybe_unused]] bool requested) {
@@ -89,10 +169,12 @@ void DeviceTimeline::stopKernelTrace() {
 #endif
 }
 
-void DeviceTimeline::beginEpoch() {
+void DeviceTimeline::beginEpoch(long ticks) {
   for (auto& intervals : intervals_) {
     intervals.clear();
   }
+  ticks_ = ticks;
+  windowDistance_ = windowDistance(ticks);
   if (!active()) {
     return;
   }
@@ -125,14 +207,17 @@ double DeviceTimeline::sinceBegin([[maybe_unused]] void* event) const {
 #endif
 }
 
-void DeviceTimeline::add(
-    Kind kind, void* start, void* end, std::uint32_t traceName, std::uint32_t traceTrack) {
+void DeviceTimeline::add(Kind kind,
+                         const Work& work,
+                         std::uint32_t traceName,
+                         std::uint32_t traceTrack) {
   if (!inEpoch_) {
     return;
   }
-  const auto from = sinceBegin(start);
-  const auto to = sinceBegin(end);
-  intervals_[static_cast<std::size_t>(kind)].emplace_back(from, to);
+  const auto from = sinceBegin(work.start);
+  const auto to = sinceBegin(work.end);
+  intervals_[static_cast<std::size_t>(kind)].push_back(
+      {.from = from, .to = to, .source = work.source, .window = work.window});
   if (monitoring::Trace::recording()) {
     monitoring::Trace::span(
         traceName, traceTrack, traceBegin_ + from * 1e6, traceBegin_ + to * 1e6);
@@ -150,22 +235,22 @@ DeviceTimeline::Activity DeviceTimeline::endEpoch() {
   api().syncEventWithHost(end_);
   activity.span = api().timespanEvents(reference_, end_);
 #endif
-  std::vector<std::pair<double, double>> all;
+  std::vector<Interval> all;
   for (std::size_t kind = 0; kind < KindCount; ++kind) {
-    activity.busyBy[kind] = unionLength(intervals_[kind]);
+    activity.busyBy[kind] = busyTime(intervals_[kind]);
     all.insert(all.end(), intervals_[kind].begin(), intervals_[kind].end());
   }
-  activity.busy = unionLength(all);
+  activity.busy = busyTime(all);
   // an exchange may wait for another process on the device, which keeps the device busy without
   // computing
   const auto& exchanges = intervals_[static_cast<std::size_t>(Kind::Exchanges)];
-  std::vector<std::pair<double, double>> computing;
+  std::vector<Interval> computing;
   computing.reserve(all.size() - exchanges.size());
   for (const auto kind : {Kind::Loops, Kind::SuperSteps}) {
     const auto& intervals = intervals_[static_cast<std::size_t>(kind)];
     computing.insert(computing.end(), intervals.begin(), intervals.end());
   }
-  activity.computing = unionLength(std::move(computing));
+  activity.computing = busyTime(computing);
   return activity;
 }
 
@@ -199,6 +284,55 @@ double DeviceTimeline::unionLength(std::vector<std::pair<double, double>> interv
     }
   }
   return length;
+}
+
+double DeviceTimeline::busyTime(const std::vector<Interval>& intervals) {
+  Ranges known;
+  std::map<std::size_t, std::vector<Interval>> windows;
+  double first = std::numeric_limits<double>::max();
+  double last = std::numeric_limits<double>::lowest();
+  for (const auto& interval : intervals) {
+    first = std::min(first, interval.from);
+    last = std::max(last, interval.to);
+    if (interval.window.has_value()) {
+      windows[interval.window.value()].push_back(interval);
+    } else {
+      known.emplace_back(interval.from, interval.to);
+    }
+  }
+  const auto knownTime = unionLength(known);
+  if (windows.empty()) {
+    return knownTime;
+  }
+
+  // in the windows: the time without any of the work that always gets timed, and how much of it
+  // the other work took
+  double left = 0;
+  double taken = 0;
+  std::ranges::sort(known);
+  for (const auto& [_, sampled] : windows) {
+    const auto [begin, end] = commonRange(sampled);
+    Ranges inside;
+    const auto add = [&, begin = begin, end = end](double from, double to) {
+      if (from < end && to > begin) {
+        inside.emplace_back(std::max(from, begin), std::min(to, end));
+      }
+    };
+    for (const auto& [from, to] : known) {
+      if (from >= end) {
+        break;
+      }
+      add(from, to);
+    }
+    const auto knownInside = unionLength(inside);
+    for (const auto& interval : sampled) {
+      add(interval.from, interval.to);
+    }
+    left += end - begin - knownInside;
+    taken += unionLength(inside) - knownInside;
+  }
+  const double share = left > 0 ? taken / left : 0;
+  return knownTime + share * (last - first - knownTime);
 }
 
 } // namespace seissol

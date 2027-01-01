@@ -32,6 +32,42 @@ device::AbstractAPI& api() { return device::DeviceInstance::instance().api(); }
 #endif
 } // namespace
 
+void SampledLoops::Timed::add(double loop) {
+  ++count;
+  time += loop;
+}
+
+void SampledLoops::addTimed(double time, bool inWindow) {
+  all_.add(time);
+  if (inWindow) {
+    inWindows_.add(time);
+  }
+  if (all_.count == FirstLoops) {
+    short_ = all_.mean() < DeviceTimeline::LongLoop;
+  }
+}
+
+void SampledLoops::addSkipped(unsigned numIterations, unsigned subRegion) {
+  ++skipped_;
+  numIterations_ = numIterations;
+  subRegion_ = subRegion;
+}
+
+void SampledLoops::finish(LoopStatistics& statistics, unsigned region) {
+  // (the first loops of a run take longer than the others, and the first and the last ones of an
+  // epoch have the device more to themselves)
+  const auto& timed = inWindows_.count > 0 ? inWindows_ : all_;
+  if (timed.count == 0) {
+    return;
+  }
+  if (skipped_ > 0) {
+    statistics.addUntimed(region, numIterations_, subRegion_, skipped_, timed.mean());
+  }
+  all_ = {};
+  inWindows_ = {};
+  skipped_ = 0;
+}
+
 DeviceTimer::~DeviceTimer() { release(); }
 
 bool DeviceTimer::canTimeEvents() {
@@ -87,11 +123,50 @@ DeviceTimer::Interval DeviceTimer::begin([[maybe_unused]] void* stream) {
   return interval;
 }
 
+SampledLoops& DeviceTimer::loopsOf(unsigned region) {
+  if (loops_.size() <= region) {
+    loops_.resize(region + 1);
+  }
+  return loops_[region];
+}
+
+DeviceTimer::Interval DeviceTimer::beginLoop(void* stream,
+                                             [[maybe_unused]] unsigned region,
+                                             [[maybe_unused]] long tick) {
+#ifdef ACL_DEVICE
+  if (available() && timeline_->sampling() && stepTicks_ < DeviceTimeline::WindowTicks &&
+      !parallel::runtime::recordingOuterGraph()) {
+    const auto areShort = [&] {
+      const std::scoped_lock lock(mutex_);
+      return loopsOf(region).areShort();
+    }();
+    if (areShort) {
+      const auto window = timeline_->window(tick);
+      if (!window.has_value() && !timeline_->isFirstOrLast(tick)) {
+        Interval interval;
+        interval.timed = false;
+        interval.skipped = true;
+        return interval;
+      }
+      auto interval = begin(stream);
+      interval.window = window;
+      return interval;
+    }
+  }
+#endif
+  return begin(stream);
+}
+
 void DeviceTimer::end(const Interval& interval,
                       void* stream,
                       unsigned region,
                       unsigned numIterations,
                       unsigned subRegion) {
+  if (interval.skipped) {
+    const std::scoped_lock lock(mutex_);
+    loopsOf(region).addSkipped(numIterations, subRegion);
+    return;
+  }
   if (!interval.timed) {
     return;
   }
@@ -106,7 +181,8 @@ void DeviceTimer::end(const Interval& interval,
         .region = region,
         .numIterations = numIterations,
         .subRegion = subRegion,
-        .total = nullptr});
+        .total = nullptr,
+        .window = interval.window});
 }
 
 void DeviceTimer::end(const Interval& interval, void* stream, double* total) {
@@ -124,7 +200,8 @@ void DeviceTimer::end(const Interval& interval, void* stream, double* total) {
         .region = 0,
         .numIterations = 0,
         .subRegion = 0,
-        .total = total});
+        .total = total,
+        .window = interval.window});
 }
 
 void DeviceTimer::push([[maybe_unused]] const Interval& interval,
@@ -159,6 +236,9 @@ void DeviceTimer::collectAll() {
     add(pending_.front());
     pending_.pop_front();
   }
+  for (unsigned region = 0; region < loops_.size(); ++region) {
+    loops_[region].finish(*statistics_, region);
+  }
 #endif
 }
 
@@ -171,10 +251,13 @@ void DeviceTimer::add([[maybe_unused]] const Pending& pending) {
     *pending.total += time;
   } else {
     statistics_->addTime(pending.region, pending.numIterations, pending.subRegion, time);
+    loopsOf(pending.region).addTimed(time, pending.window.has_value());
   }
   const bool traced = monitoring::Trace::recording();
-  timeline_->add(
-      kind_, start, end, traced ? traceName(pending) : 0, traced ? traceTrack(pending) : 0);
+  timeline_->add(kind_,
+                 {.start = start, .end = end, .source = this, .window = pending.window},
+                 traced ? traceName(pending) : 0,
+                 traced ? traceTrack(pending) : 0);
   free_.push_back(pending.events);
 #endif
 }
