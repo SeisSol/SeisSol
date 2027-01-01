@@ -68,8 +68,6 @@ In ccmake, use:
     EQUATIONS                        viscoelastic
     NUMBER_OF_MECHANISMS             3
 
-Note that the equations='viscoelastic' is operational but deprecated.
-
 Dispersion
 ----------
 
