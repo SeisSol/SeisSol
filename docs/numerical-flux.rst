@@ -152,12 +152,6 @@ energy; neither does the damping of the Rusanov flux within one material. The ti
 however, needs the damping as well: a face that leaves some jumps undamped can make the scheme
 unstable, depending on the order.
 
-Other meshes can be less forgiving than the one of TPV5. Next to a locked fault in a mesh of cubes,
-each cut into six tetrahedra, order 4 with ``fluxdampingnearfault = '1 1 1 0'`` grew without bound
-from ``TraceCFL = 0.76`` on (see :ref:`time_step_width`). ``'godunov-shearcentered'`` stayed stable
-there up to 1.05, with the orders 3, 4 and 6. If all faces take it, and not only those near the
-fault, many meshes need a smaller ``TraceCFL`` than the default of 1.
-
 Linear slip weakening on meshes that are not symmetric about the fault
 ----------------------------------------------------------------------
 
