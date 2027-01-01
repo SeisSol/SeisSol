@@ -37,11 +37,11 @@
 #include "Core/Common/Constants.h"
 #include "Core/Common/Offset.h"
 #include "Core/Memory/Batch/ConditionalKey.h"
-#include "Core/Memory/Batch/ConditionalTable.h"
 #include "Core/Memory/Batch/DeviceGraph.h"
 #include "Core/Memory/Batch/EncodedConstants.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/WeakSymmetryRecorder.h"
+#include "WavePropagation/Solver/SolverSelector.h"
 
 #include <Device/device.h>
 #endif
