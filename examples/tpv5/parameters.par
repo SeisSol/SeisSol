@@ -1,0 +1,73 @@
+! SPDX-FileCopyrightText: 2027 SeisSol Group
+!
+! SPDX-License-Identifier: BSD-3-Clause
+! SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+!
+! SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+! TPV5 of the SCEC/USGS code verification project: a rupture on a vertical strike-slip fault of
+! 30 km x 15 km. SeisSol makes the mesh itself, a coarse one. In this directory, run
+!   seissol parameters.par
+! docs/a-first-example.rst describes the example, docs/parameters.par all parameters.
+
+&Equations
+MaterialFileName = 'material.yaml'
+/
+
+&MeshNml
+MeshGenerator = 'cubegenerator'
+/
+
+! A box of cubes, each of them cut into six cells; all lengths in meters
+&CubeGenerator
+cubeH = 1500                  ! the size of the cubes at the fault: 750 gives a finer mesh
+cubeGrowth = 1.4              ! each cube outside is up to 1.4 times as large as the one before it
+cubeFaultX = '-15000 15000'   ! the fault
+cubeFaultY = '0'
+cubeFaultZ = '-15000 0'
+cubeSx = 70000                ! the extent of the box and its center
+cubeSy = 50000
+cubeSz = 32000
+cubeTz = -16000
+cubeMinX = 5                  ! its sides: 5 absorbs the waves, 1 is the free surface
+cubeMaxX = 5
+cubeMinY = 5
+cubeMaxY = 5
+cubeMinZ = 5
+cubeMaxZ = 1
+/
+
+&DynamicRupture
+FL = 16                       ! linear slip weakening
+ModelFileName = 'fault.yaml'
+refPointMethod = 1            ! the plus side of the fault is the one this direction points to
+XRef = 0.0
+YRef = -1.0
+ZRef = 0.0
+OutputPointType = 5           ! the fault for ParaView, and single points on it as text files
+/
+
+&Elementwise
+printtimeinterval_sec = 0.5
+/
+
+&Pickpoint
+PPFileName = 'fault-receivers.dat'
+pickdt = 0.01
+/
+
+&Output
+OutputFile = 'output/tpv5'
+WavefieldOutput = 0
+SurfaceOutput = 1
+SurfaceOutputInterval = 0.5
+RFileName = 'receivers.dat'
+pickdt = 0.01
+EnergyOutput = 1
+EnergyTerminalOutput = 1
+EnergyOutputInterval = 0.5
+/
+
+&AbortCriteria
+EndTime = 12.0
+/

@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2027 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+version = 1
+
+# the lists of receivers, which cannot have comments
+
+[[annotations]]
+path = ["**/*.dat"]
+SPDX-FileCopyrightText = "2027 SeisSol Group"
+SPDX-License-Identifier = "BSD-3-Clause"

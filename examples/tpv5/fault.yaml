@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2027 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+!Switch
+# linear slip weakening
+[mu_s, mu_d, d_c, cohesion, forced_rupture_time]: !ConstantMap
+  map:
+    mu_s: 0.677
+    mu_d: 0.525
+    d_c: 0.4
+    cohesion: 0.0
+    forced_rupture_time: 1e10
+# the stress at the start: pressed together with 120 MPa, and sheared along the fault
+[s_xx, s_yy, s_zz, s_yz, s_xz]: !ConstantMap
+  map:
+    s_xx: 0
+    s_yy: -120e6
+    s_zz: 0
+    s_yz: 0
+    s_xz: 0
+# no stress that comes on top of it later
+[nuc_xx, nuc_yy, nuc_zz, nuc_xy, nuc_yz, nuc_xz]: !ConstantMap
+  map:
+    nuc_xx: 0
+    nuc_yy: 0
+    nuc_zz: 0
+    nuc_xy: 0
+    nuc_yz: 0
+    nuc_xz: 0
+[s_xy]: !Any
+  components:
+    # the patch where the rupture starts: more shear than the friction holds
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-1500, 1500]
+        y: [-.inf, .inf]
+        z: [-9000, -6000]
+      components: !ConstantMap
+        map:
+          s_xy: 81.6e6
+    # a patch with more shear stress
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-9000, -6000]
+        y: [-.inf, .inf]
+        z: [-9000, -6000]
+      components: !ConstantMap
+        map:
+          s_xy: 78e6
+    # a patch with less
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [6000, 9000]
+        y: [-.inf, .inf]
+        z: [-9000, -6000]
+      components: !ConstantMap
+        map:
+          s_xy: 62e6
+    - !ConstantMap
+      map:
+        s_xy: 70e6

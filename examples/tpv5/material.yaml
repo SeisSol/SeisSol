@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2027 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# a P wave speed of 6000 m/s and an S wave speed of 3464 m/s
+!ConstantMap
+map:
+  rho: 2670
+  mu: 32038120320
+  lambda: 32043759360
