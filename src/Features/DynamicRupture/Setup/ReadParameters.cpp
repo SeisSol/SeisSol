@@ -107,7 +107,8 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
           defaults.strengthNormalStress,
           {{"point", StrengthNormalStress::Point},
            {"average", StrengthNormalStress::Average},
-           {"linear", StrengthNormalStress::Linear}});
+           {"linear", StrengthNormalStress::Linear},
+           {"corrected", StrengthNormalStress::Corrected}});
   constexpr std::uint32_t MaxWeightExponent = 2;
   const auto strengthNormalStressWeightExponent = reader->readWithDefault(
       "strengthnormalstressweightexponent", defaults.strengthNormalStressWeightExponent);
@@ -115,6 +116,10 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
     logError() << utils::nospace << "strengthNormalStressWeightExponent has to be 0, 1 or 2, not "
                << strengthNormalStressWeightExponent << ".";
   }
+  const auto faultStressSymmetry = reader->readWithDefaultStringEnum<FaultStressSymmetry>(
+      "faultstresssymmetry",
+      defaults.faultStressSymmetry,
+      {{"strong", FaultStressSymmetry::Strong}, {"weak", FaultStressSymmetry::Weak}});
   const auto nucleationCount = reader->readWithDefault("nucleationcount", defaults.nucleationCount);
   if (nucleationCount > MaxNucleations) {
     logError() << "You requested more nucleations than supported by this build of SeisSol. Either "
@@ -263,12 +268,18 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
       !hasStrength) {
     logError()
         << utils::nospace
-        << "The strength takes the normal stress as a fit over the faces of the fault "
-           "(strengthNormalStress = 'average' or 'linear') only with a friction law that has "
-           "a strength, and not with "
+        << "Which normal stress the strength takes (strengthNormalStress = 'average', 'linear' or "
+           "'corrected') matters only to a friction law that has a strength, and not to "
         << seissol::dr::misc::frictionLawName(frictionLawType)
         << " (FL = " << static_cast<int>(frictionLawType)
         << "). Set strengthNormalStress = 'point', or choose another friction law.";
+  }
+  if (isDynamicRuptureEnabled && strengthNormalStress == StrengthNormalStress::Corrected &&
+      faultStressSymmetry != FaultStressSymmetry::Weak) {
+    logError() << "The strength can leave out the normal stress that the cells at the faults make "
+                  "up (strengthNormalStress = 'corrected') only where the symmetry of their stress "
+                  "is weak. Set faultStressSymmetry = 'weak' as well, or another "
+                  "strengthNormalStress.";
   }
   if (isDynamicRuptureEnabled && prakashCliftonRequested && !hasStrength) {
     logError() << utils::nospace
@@ -297,7 +308,9 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
         << ", thermalPress = " << (isThermalPressureOn ? 1 : 0)
         << "). Set frictionTimeRule = 'box', or choose another friction law.";
   }
-  if (isDynamicRuptureEnabled && strengthNormalStress != StrengthNormalStress::Point) {
+  const bool isFitRequested = strengthNormalStress == StrengthNormalStress::Average ||
+                              strengthNormalStress == StrengthNormalStress::Linear;
+  if (isDynamicRuptureEnabled && isFitRequested) {
     for (const auto config : runConfigs.configs()) {
       const bool isFitted = dispatchConfig(
           config, [](auto cfg) { return seissol::dr::CanFitNormalStress<decltype(cfg)>; });
@@ -383,6 +396,7 @@ DRParameters readDRParameters(ParameterReader* baseReader, const RunConfigs& run
                       .healingThreshold = healingThreshold,
                       .strengthNormalStress = strengthNormalStress,
                       .strengthNormalStressWeightExponent = strengthNormalStressWeightExponent,
+                      .faultStressSymmetry = faultStressSymmetry,
                       .t0 = t0,
                       .s0 = s0,
                       .stateResampling = stateResampling,

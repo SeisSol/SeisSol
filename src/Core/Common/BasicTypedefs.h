@@ -152,6 +152,8 @@ enum class ComputeGraphType {
   /// the plastic correction
   Plasticity,
   Sponge,
+  /// the end of the correction in the cells at the faults with a weak symmetry of the stress
+  WeakSymmetry,
   Count
 };
 

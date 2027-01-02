@@ -54,6 +54,12 @@ void DynamicRuptureRecorder<Cfg>::recordSpaceInterpolation() {
   real* const* timeDerivativeMinus =
       currentLayer_->var<DynamicRupture::TimeDerivativeMinusDevice>(Cfg());
 
+  // (null for a run without further stress fields in the cells)
+  auto* tractionOfFieldsPlus =
+      currentLayer_->var<DynamicRupture::TractionOfFieldsPlus>(Cfg(), AllocationPlace::Device);
+  auto* tractionOfFieldsMinus =
+      currentLayer_->var<DynamicRupture::TractionOfFieldsMinus>(Cfg(), AllocationPlace::Device);
+
   const auto size = currentLayer_->size();
   if (size > 0) {
     std::array<std::vector<real*>[dr::misc::NumFaceRelations], *FaceId::Count>
@@ -62,6 +68,8 @@ void DynamicRuptureRecorder<Cfg>::recordSpaceInterpolation() {
     std::array<std::vector<real*>[dr::misc::NumFaceRelations], *FaceId::Count> tInvTMinusPtr {};
     std::array<std::vector<real*>[dr::misc::NumFaceRelations], *FaceId::Count>
         timeDerivativeMinusPtrs {};
+    std::array<std::vector<real*>[dr::misc::NumFaceRelations], *FaceId::Count>
+        tractionOfFieldsPtrs {};
 
     const size_t idofsSize = tensor::Q<Cfg>::size();
     for (std::size_t faceId = 0; faceId < size; ++faceId) {
@@ -77,6 +85,11 @@ void DynamicRuptureRecorder<Cfg>::recordSpaceInterpolation() {
       idofsMinusPtr[minusSide][faceRelation].push_back(&idofsMinus[faceId * idofsSize]);
       tInvTMinusPtr[minusSide][faceRelation].push_back((&godunovData[faceId])->dataTinvT);
       timeDerivativeMinusPtrs[minusSide][faceRelation].push_back(timeDerivativeMinus[faceId]);
+
+      if (tractionOfFieldsPlus != nullptr) {
+        tractionOfFieldsPtrs[plusSide][0].push_back(&tractionOfFieldsPlus[faceId][0]);
+        tractionOfFieldsPtrs[minusSide][faceRelation].push_back(&tractionOfFieldsMinus[faceId][0]);
+      }
     }
 
     for (std::size_t side = 0; side < Cell::NumFaces; ++side) {
@@ -91,6 +104,10 @@ void DynamicRuptureRecorder<Cfg>::recordSpaceInterpolation() {
           (*currentTable_)[key].set(inner_keys::Dr::Id::TinvT, tInvTMinusPtr[side][faceRelation]);
           (*currentTable_)[key].set(inner_keys::Dr::Id::DerivativesMinus,
                                     timeDerivativeMinusPtrs[side][faceRelation]);
+          if (tractionOfFieldsPlus != nullptr) {
+            (*currentTable_)[key].set(inner_keys::Dr::Id::TractionOfFields,
+                                      tractionOfFieldsPtrs[side][faceRelation]);
+          }
         }
       }
     }

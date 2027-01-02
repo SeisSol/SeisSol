@@ -30,6 +30,8 @@
 #include "Features/DynamicRupture/Output/DataTypes.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Solver/WeakSymmetryFields.h"
+#include "Features/DynamicRupture/Solver/WeakSymmetryStorage.h"
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Datastructures.h" // IWYU pragma: keep
 #include "WavePropagation/Solver/MaterialOperators.h"
@@ -207,7 +209,40 @@ void ReceiverBasedOutputBuilder::initTopology() {
   assert(outputData_->receivers.size() == topology.receiverCount());
 }
 
-void ReceiverBasedOutputBuilder::initBasisFunctions() {
+namespace {
+
+/// The further stress fields of the cells at the face `fault`, which is the one with the number
+/// `ltsFace` in `layer`, for functions of what `part` says; `plusTransform` and `minusTransform`
+/// are the maps of the cells.
+template <typename Cfg>
+FieldsAtFace fieldsAtFace(const DynamicRupture::Layer& layer,
+                          std::size_t ltsFace,
+                          const Fault& fault,
+                          const geometry::AffineTransform& plusTransform,
+                          const geometry::AffineTransform& minusTransform,
+                          FieldPart part) {
+  FieldsAtFace fields{};
+  fields.plusSide = static_cast<std::uint8_t>(fault.side);
+  fields.minusSide = static_cast<std::uint8_t>(fault.neighborSide);
+  fields.part = part;
+  const auto* amplitudesPlus = layer.var<DynamicRupture::AmplitudesPlus>(Cfg());
+  const auto* amplitudesMinus = layer.var<DynamicRupture::AmplitudesMinus>(Cfg());
+  if (amplitudesPlus == nullptr || amplitudesMinus == nullptr) {
+    // a run without such fields
+    return fields;
+  }
+  if (amplitudesPlus[ltsFace] != nullptr) {
+    fields.plus = tractionOfFields(plusTransform.jacobian(), fault, FaultSide::Plus);
+  }
+  if (amplitudesMinus[ltsFace] != nullptr) {
+    fields.minus = tractionOfFields(minusTransform.jacobian(), fault, FaultSide::Minus);
+  }
+  return fields;
+}
+
+} // namespace
+
+void ReceiverBasedOutputBuilder::initBasisFunctions(bool elementwise) {
   const auto& faultInfo = meshReader_->getFault();
   const auto& elementsInfo = meshReader_->getElements();
   const auto& verticesInfo = meshReader_->getVertices();
@@ -249,6 +284,14 @@ void ReceiverBasedOutputBuilder::initBasisFunctions() {
 
     dispatchConfig(configOfFace(face.faultFaceIndex), [&](auto cfg) {
       using Cfg = decltype(cfg);
+      const auto fields = fieldsAtFace<Cfg>(drStorage_->layer(face.position.color),
+                                            face.position.cell,
+                                            faultInfo[face.faultFaceIndex],
+                                            transform,
+                                            neighborTransform,
+                                            elementwise ? FieldPart::BesideDofs : FieldPart::Whole);
+      const auto* strengthCorrections = drStorage_->layer(face.position.color)
+                                            .var<DynamicRupture::StrengthCorrectionMatrix>(Cfg());
       for (const auto pointId : topology.pointsOf(faceId)) {
         const auto& receiver = outputData_->receivers[topology.representative(pointId)];
         auto& point = topology.points[pointId];
@@ -257,12 +300,18 @@ void ReceiverBasedOutputBuilder::initBasisFunctions() {
         const auto onFace =
             faceMap.cellToFace(geometry::ReferenceFaceMap::CellVectorT(receiver.reference.data()));
         point.cornerWeights = {1 - onFace(0) - onFace(1), onFace(0), onFace(1)};
+        addTractionsOfFields<Cfg>(fields, onFace, point.basisFunctions);
+        if (strengthCorrections != nullptr) {
+          point.strengthCorrection =
+              strengthCorrectionAt<Cfg>(strengthCorrections[face.position.cell], onFace);
+        }
       }
       face.strengthFit = getStrengthFitFunctions<Cfg>(strengthNormalStress_,
                                                       strengthNormalStressWeightExponent_,
                                                       side,
                                                       transform,
-                                                      neighborTransform);
+                                                      neighborTransform,
+                                                      fields);
     });
   }
 }
@@ -352,10 +401,19 @@ void ReceiverBasedOutputBuilder::initDeviceCollectors(bool elementwise) {
         }
         facesConfig = config;
       }
+      // with what the cells keep behind them for the faces
+      const bool withAmplitudes = std::ranges::any_of(topology.faces, [&](const OutputFace& face) {
+        const auto& layer = drStorage_->layer(face.position.color);
+        return dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
+          return layer.var<DynamicRupture::AmplitudesPlus>(cfg) != nullptr;
+        });
+      });
       const auto derivativesBytes =
-          dispatchConfig(facesConfig.value_or(0), [](auto cfg) -> std::size_t {
+          dispatchConfig(facesConfig.value_or(0), [&](auto cfg) -> std::size_t {
             using Cfg = decltype(cfg);
-            return seissol::kernels::SolverOf<Cfg>::DerivativesSize * sizeof(Real<Cfg>);
+            const std::size_t behind =
+                withAmplitudes ? LTSWeakSymmetry::valuesBehindDerivatives<Cfg>() : 0;
+            return (seissol::kernels::SolverOf<Cfg>::DerivativesSize + behind) * sizeof(Real<Cfg>);
           });
 
       std::vector<void*> indexPtrs(outputData_->cellCount);

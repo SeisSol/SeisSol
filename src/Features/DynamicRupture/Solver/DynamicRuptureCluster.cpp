@@ -141,6 +141,9 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
   real* const* timeDerivativeMinus = layerData.var<DynamicRupture::TimeDerivativeMinus>(Cfg());
   auto* qInterpolatedPlus = layerData.var<DynamicRupture::QInterpolatedPlus>(Cfg());
   auto* qInterpolatedMinus = layerData.var<DynamicRupture::QInterpolatedMinus>(Cfg());
+  // (null for a run without further stress fields in the cells)
+  const auto* tractionOfFieldsPlus = layerData.var<DynamicRupture::TractionOfFieldsPlus>(Cfg());
+  const auto* tractionOfFieldsMinus = layerData.var<DynamicRupture::TractionOfFieldsMinus>(Cfg());
 
   const auto timestep = params.timeStepSize;
 
@@ -175,6 +178,15 @@ void DynamicRuptureCluster<Cfg>::computeDynamicRupture(const StepParams& params)
                                                        timeDerivativePlus[prefetchFace],
                                                        timeDerivativeMinus[prefetchFace],
                                                        pointsCollocate.data());
+          if (tractionOfFieldsPlus != nullptr) {
+            dynamicRuptureKernel_.addTractionOfFields(faceInformation[face],
+                                                      timeDerivativePlus[face],
+                                                      timeDerivativeMinus[face],
+                                                      tractionOfFieldsPlus[face],
+                                                      tractionOfFieldsMinus[face],
+                                                      qInterpolatedPlus[face],
+                                                      qInterpolatedMinus[face]);
+          }
         }
       });
   SCOREP_USER_REGION_END(myRegionHandle)
@@ -278,11 +290,12 @@ template <typename Cfg>
 PerformanceEstimate DynamicRuptureCluster<Cfg>::computeFlops() {
   const auto& layerData = *layerData_;
   const DRFaceInformation* faceInformation = layerData.var<DynamicRupture::FaceInformation>();
+  const bool withFields = layerData.var<DynamicRupture::TractionOfFieldsPlus>(Cfg()) != nullptr;
 
   PerformanceEstimate estimate{};
 
   for (std::size_t face = 0; face < layerData.size(); ++face) {
-    estimate += dynamicRuptureKernel_.metrics(faceInformation[face]);
+    estimate += dynamicRuptureKernel_.metrics(faceInformation[face], withFields);
   }
 
   return estimate;

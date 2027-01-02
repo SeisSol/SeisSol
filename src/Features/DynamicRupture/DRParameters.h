@@ -51,6 +51,17 @@ enum class FrictionTimeRule : int {
   Collocation = 1,
 };
 
+/// How the cells at the faults take the symmetry of the stress.
+enum class FaultStressSymmetry : int {
+  /// As all other cells: the stress is symmetric at each point. Where two faces of a cell meet, its
+  /// tractions on both are then tied together, so that a shear traction which jumps from face to
+  /// face of a fault leaves a normal stress there that no fault has.
+  Strong = 0,
+  /// Only against the polynomials of the cell: a few further stress fields give way instead. See
+  /// LTSWeakSymmetry.
+  Weak = 1,
+};
+
 /// The parameters of the faults of a run, as readDRParameters() takes them from the parameter file,
 /// most from its section `dynamicrupture`; in SI units. The initial pressure is that of thermal
 /// pressurization, negative like a compression. The friction solvers take what they need from
@@ -74,6 +85,7 @@ struct DRParameters {
   seissol::dr::misc::StrengthNormalStress strengthNormalStress{
       seissol::dr::misc::StrengthNormalStress::Point};
   std::uint32_t strengthNormalStressWeightExponent{0};
+  FaultStressSymmetry faultStressSymmetry{FaultStressSymmetry::Strong};
   std::array<double, seissol::dr::MaxNucleations> t0{};
   std::array<double, seissol::dr::MaxNucleations> s0{};
   StateResampling stateResampling{StateResampling::Full};

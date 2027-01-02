@@ -30,6 +30,7 @@
 #include "Core/Numerical/Projection.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Parallel/ParallelFS.h"
+#include "Core/TimeStepping/Compute/PredictionShift.h"
 #include "Core/TimeStepping/Feature.h"
 #include "Features/Plasticity/Physics/Plasticity.h"
 #include "Features/Plasticity/Solver/Storage.h"
@@ -1007,6 +1008,16 @@ void setupSurfaceOutput(
   seissolInstance.outputManager().addOutput(schedWriter);
 }
 
+/// What the predictions of the cells get shifted by; null if no feature does so.
+solver::PredictionShift* predictionShift(const solver::Engine& engine) {
+  for (const auto& feature : engine.features()) {
+    if (auto* shift = dynamic_cast<solver::PredictionShift*>(feature.get()); shift != nullptr) {
+      return shift;
+    }
+  }
+  return nullptr;
+}
+
 void setupOutput(seissol::SeisSol& seissolInstance) {
   const auto& seissolParams = seissolInstance.parameters();
   auto& engine = seissolInstance.engine();
@@ -1039,7 +1050,8 @@ void setupOutput(seissol::SeisSol& seissolInstance) {
               .globalData = engine.globalDataStore(),
               .settings = engine.simulationSettings(),
               .gravitationalAcceleration =
-                  seissolInstance.parameters().wavePropagation.gravitationalAcceleration});
+                  seissolInstance.parameters().wavePropagation.gravitationalAcceleration,
+              .predictionShift = predictionShift(engine)});
       // the cell clusters sample the receivers of their layers
       for (auto* cluster : engine.timeManager().cellClusters()) {
         if (auto* receivers = receiverWriter.receiverCluster(cluster->layerId());

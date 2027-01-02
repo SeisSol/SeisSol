@@ -190,6 +190,8 @@ class ReceiverOutputImpl : public ReceiverOutput {
     /// the normal stress and the pore pressure of the waves together, as the value that their fit
     /// over the face has at the point, if the strength takes one (see friction_law::StrengthFit)
     std::optional<double> fitOfWaves;
+    /// what the strength leaves out of the normal stress of the waves (see StrengthCorrection)
+    double strengthCorrection{};
 
     /// The normal stress that the friction acts on, negative in compression: the total one, of
     /// which the pore pressure of the medium and that of the shear zone take a part (as in the
@@ -199,7 +201,7 @@ class ReceiverOutputImpl : public ReceiverOutput {
         return iniNormalTraction + iniPorePressure + fitOfWaves.value() - fluidPressure;
       }
       return transientNormalTraction + iniNormalTraction + transientPorePressure + iniPorePressure -
-             fluidPressure;
+             fluidPressure - strengthCorrection;
     }
 
     double frictionCoefficient{};

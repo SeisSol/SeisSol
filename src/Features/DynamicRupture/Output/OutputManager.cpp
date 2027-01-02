@@ -34,7 +34,6 @@
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "WavePropagation/Output/DofSync.h"
-#include "WavePropagation/Solver/Storage.h"
 
 #include <algorithm>
 #include <cassert>
@@ -275,8 +274,8 @@ void OutputManager::initElementwiseOutput() {
   schedWriter.capture = [&self](double /*time*/) { self.gatherElementwiseOutput(); };
   // the faces gather their data from the device themselves; the halo exchange of the unknowns
   // before (dofSync) reads those of the cells
-  schedWriter.hostData = {};
-  schedWriter.hostData.add<LTS::Dofs>(*wpStorage_).addVariables(*drStorage_);
+  schedWriter.hostData = dofSync_.hostData();
+  schedWriter.hostData.addVariables(*drStorage_);
 
   run_.outputManager().addOutput(schedWriter);
 }

@@ -56,7 +56,9 @@ class ReceiverBasedOutputBuilder {
   virtual void initTimeCaching() = 0;
 
   void initTopology();
-  void initBasisFunctions();
+  /// The functions at the points of the output, of the unknowns of the cells at a synchronization
+  /// point (`elementwise`) or of their derivatives in time.
+  void initBasisFunctions(bool elementwise);
   void initDeviceCollectors(bool elementwise);
   void initFaultDirections();
   void initRotationMatrices();

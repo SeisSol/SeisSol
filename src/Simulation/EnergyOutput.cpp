@@ -294,7 +294,7 @@ void EnergyOutput::init(const seissol::geometry::MeshReader& newMeshReader,
   // the unknowns of the cells and the displacements of the free surfaces with gravity, and what
   // the features read, e.g. the friction energies
   auto& engine = seissolInstance_.engine();
-  hostData_.add<LTS::Dofs>(engine.ltsStorage())
+  hostData_.merge(engine.dofSync().hostData())
       .add<LTS::DofsAne>(engine.ltsStorage())
       .add<SurfaceLTS::DisplacementDofs>(engine.surfaceStorage());
   for (auto* contribution : contributions_) {

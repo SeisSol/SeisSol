@@ -109,9 +109,14 @@ nonlinearRadiationDamping = 0 ! 1: a shear traction that grows with the slip rat
 nrd_exponent = 16             ! exponent (at least 1) of the nonlinear radiation damping; the larger, the sharper
                               ! it sets in at the slip rate nrd_slipRate
 strengthNormalStress = 'point' ! the normal stress of the waves that the strength takes: the one at the 'point',
-                              ! or its 'average' or 'linear' fit over the face (all friction laws with a strength)
+                              ! its 'average' or 'linear' fit over the face, or the one at the point 'corrected'
+                              ! by what the cells at the faults make up of it, which needs
+                              ! faultStressSymmetry = 'weak' (all friction laws with a strength)
 strengthNormalStressWeightExponent = 0 ! 0, 1 or 2: the larger, the more the fit follows the points at the
                               ! centre of the face
+faultStressSymmetry = 'strong' ! the symmetry of the stress in the cells at the faults: 'strong', at every point as in
+                              ! all other cells, or 'weak', which takes away most of the false normal stress that
+                              ! a slip leaves on a mesh whose cells do not mirror each other at the fault
 prakashClifton = 0            ! 1: the strength follows the normal stress with a delay instead of at once
                               ! (all friction laws with a strength; FL = 6 is FL = 16 with it)
 pc_prakashLength = 0.1        ! prakashClifton = 1 only: it follows while the fault slips by about this length [m]

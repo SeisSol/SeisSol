@@ -65,7 +65,11 @@ enum class StrengthNormalStress : std::uint8_t {
   /// its average over the face
   Average,
   /// the linear function that fits it best over the face
-  Linear
+  Linear,
+  /// the one at the quadrature point without what the cells make up of it, which the stress fields
+  /// tell that they have with a weak symmetry of the stress (see LTSWeakSymmetry and
+  /// dr::StrengthCorrection)
+  Corrected
 };
 
 // TODO: this can be moved to yateto headers

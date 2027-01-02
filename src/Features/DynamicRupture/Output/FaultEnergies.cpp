@@ -20,6 +20,7 @@
 #include "Core/Parallel/MPI.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
+#include "Features/DynamicRupture/Solver/WeakSymmetryStorage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
@@ -48,6 +49,35 @@
 namespace seissol::dr::output {
 
 namespace {
+
+/// What the unknowns of the cell on one side of a face lack of its stress: the further fields that
+/// it may have there (see LTSWeakSymmetry), with their amplitudes and the matrix for their
+/// tractions; both null for a cell without them.
+template <typename Cfg>
+struct FurtherFields {
+  const Real<Cfg>* amplitudes{nullptr};
+  const Real<Cfg>* tractionOfFields{nullptr};
+};
+
+/// Adds the tractions of the further fields of a cell to the unknowns `atPoints` at the points of
+/// the side `side` of the cell with the face relation `relation`.
+template <typename Cfg>
+void addFurtherFields(const FurtherFields<Cfg>& fields,
+                      std::size_t side,
+                      std::size_t relation,
+                      const GlobalData<Cfg>& global,
+                      Real<Cfg>* atPoints) {
+  if constexpr (LTSWeakSymmetry::Available<Cfg>) {
+    if (fields.amplitudes != nullptr) {
+      weakSymmetry::kernel::addTractionAbove<Cfg> krnl;
+      krnl.bindGlobals(global);
+      krnl.amplitude = fields.amplitudes;
+      krnl.tractionOfFields = fields.tractionOfFields;
+      krnl.atPoints = atPoints;
+      krnl.execute(side, relation);
+    }
+  }
+}
 
 constexpr std::string_view SeismicMoment = "seismic_moment";
 constexpr std::string_view TotalFrictionalWork = "total_frictional_work";
@@ -89,6 +119,8 @@ template <typename Cfg>
 std::array<double, Cfg::NumSimulations>
     computeStaticWork(const Real<Cfg>* degreesOfFreedomPlus,
                       const Real<Cfg>* degreesOfFreedomMinus,
+                      const FurtherFields<Cfg>& fieldsPlus,
+                      const FurtherFields<Cfg>& fieldsMinus,
                       const DRFaceInformation& faceInfo,
                       const DRGodunovData<Cfg>& godunovData,
                       const Real<Cfg> slip[seissol::tensor::slipInterpolated<Cfg>::size()],
@@ -119,6 +151,10 @@ std::array<double, Cfg::NumSimulations>
   krnl.TinvT = godunovData.dataTinvT;
   krnl._prefetch.QInterpolated = qInterpolatedMinus;
   krnl.execute(faceInfo.minusSide, faceInfo.faceRelation);
+
+  addFurtherFields(fieldsPlus, faceInfo.plusSide, 0, global, qInterpolatedPlus);
+  addFurtherFields(
+      fieldsMinus, faceInfo.minusSide, faceInfo.faceRelation, global, qInterpolatedMinus);
 
   constexpr auto Variant = configIdOf<Cfg>();
   runtime::dynamicRupture::kernel::computeTractionInterpolated trKrnl;
@@ -175,6 +211,11 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
   // other ranks come from dofSync)
   real* const* timeDofsPlus = layer.var<DynamicRupture::TimeDofsPlus>(Cfg());
   real* const* timeDofsMinus = layer.var<DynamicRupture::TimeDofsMinus>(Cfg());
+  // (null in a run without such fields)
+  real* const* amplitudesPlus = layer.var<DynamicRupture::AmplitudesPlus>(Cfg());
+  real* const* amplitudesMinus = layer.var<DynamicRupture::AmplitudesMinus>(Cfg());
+  const auto* tractionOfFieldsPlus = layer.var<DynamicRupture::TractionOfFieldsPlus>(Cfg());
+  const auto* tractionOfFieldsMinus = layer.var<DynamicRupture::TractionOfFieldsMinus>(Cfg());
 
   const auto* godunovData = layer.var<DynamicRupture::GodunovData>(Cfg());
   const auto* faceInformation = layer.var<DynamicRupture::FaceInformation>();
@@ -189,8 +230,17 @@ void addFaultEnergies(const DynamicRupture::Layer& layer,
 #endif
   for (std::size_t i = 0; i < layerSize; ++i) {
     if (faceInformation[i].plusSideOnThisRank) {
+      FurtherFields<Cfg> fieldsPlus;
+      FurtherFields<Cfg> fieldsMinus;
+      if (amplitudesPlus != nullptr) {
+        fieldsPlus = {.amplitudes = amplitudesPlus[i], .tractionOfFields = tractionOfFieldsPlus[i]};
+        fieldsMinus = {.amplitudes = amplitudesMinus[i],
+                       .tractionOfFields = tractionOfFieldsMinus[i]};
+      }
       const auto staticFrictionalWorkIncrease = computeStaticWork<Cfg>(timeDofsPlus[i],
                                                                        timeDofsMinus[i],
+                                                                       fieldsPlus,
+                                                                       fieldsMinus,
                                                                        faceInformation[i],
                                                                        godunovData[i],
                                                                        drEnergyOutput[i].slip,

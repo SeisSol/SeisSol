@@ -55,6 +55,12 @@ struct FrictionLawData {
   const real (*__restrict stressSourceOnset)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict stressSourceRiseTime)[misc::NumPaddedPoints<Cfg>]{};
 
+  /// see DynamicRupture::StrengthCorrectionMatrix; null if the strength leaves out nothing
+  const real (*__restrict strengthCorrection)[2 * DynamicRupture::fieldCount<Cfg>()]
+                                             [misc::NumPaddedPointsSingleSim<Cfg>]{};
+  const real* const* __restrict stepAmplitudesPlus{};
+  const real* const* __restrict stepAmplitudesMinus{};
+
   // be careful only for some FLs initialized:
   real (*__restrict dynStressTime)[misc::NumPaddedPoints<Cfg>]{};
   bool (*__restrict dynStressTimePending)[misc::NumPaddedPoints<Cfg>]{};
@@ -143,6 +149,9 @@ void copyCommonStorageToLocal(FrictionLawData<Cfg>* data,
   data->stressSourcePressure = layerData.var<DynamicRupture::StressSourcePressure>(Cfg(), place);
   data->stressSourceOnset = layerData.var<DynamicRupture::StressSourceOnset>(Cfg(), place);
   data->stressSourceRiseTime = layerData.var<DynamicRupture::StressSourceRiseTime>(Cfg(), place);
+  data->strengthCorrection = layerData.var<DynamicRupture::StrengthCorrectionMatrix>(Cfg(), place);
+  data->stepAmplitudesPlus = layerData.var<DynamicRupture::StepAmplitudesPlus>(Cfg(), place);
+  data->stepAmplitudesMinus = layerData.var<DynamicRupture::StepAmplitudesMinus>(Cfg(), place);
 }
 
 } // namespace seissol::dr::friction_law

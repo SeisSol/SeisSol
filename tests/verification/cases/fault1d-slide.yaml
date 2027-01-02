@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 SeisSol Group
+#
+# SPDX-License-Identifier: BSD-3-Clause
+# SPDX-LicenseComments: Full text under /LICENSE and /LICENSES/
+#
+# SPDX-FileContributor: Author lists in /AUTHORS and /CITATION.cff
+
+# A fault that slides from the start, with a friction coefficient of 3 that does
+# not change. The shear traction of 65 MPa is 5 MPa above the strength, which
+# makes a slip rate of 1.07 m/s. It is 10 kPa larger in a part of the fault that
+# cuts through the faces. The fault slides along (0, 1, -1), across the
+# diagonals along which all squares of the faults of minimesh.py are cut.
+!Switch
+[s_xx, s_yy, s_zz, s_yz, nuc_xx, nuc_yy, nuc_zz, nuc_xy, nuc_yz, nuc_xz, mu_s, mu_d, d_c, cohesion]: !ConstantMap
+  map:
+    s_xx:     -20.0e6
+    s_yy:     0.0
+    s_zz:     0.0
+    s_yz:     0.0
+    nuc_xx:   0.0
+    nuc_yy:   0.0
+    nuc_zz:   0.0
+    nuc_xy:   0.0
+    nuc_yz:   0.0
+    nuc_xz:   0.0
+    mu_s:     3.0
+    mu_d:     3.0
+    d_c:      1.0
+    cohesion: 0.0
+[s_xy, s_xz]: !Any
+  components:
+    - !AxisAlignedCuboidalDomainFilter
+      limits:
+        x: [-.inf, .inf]
+        y: [-10.0, 35.0]
+        z: [-25.0, 10.0]
+      components: !ConstantMap
+        map:
+          s_xy: 45.969011845e6
+          s_xz: -45.969011845e6
+    - !ConstantMap
+      map:
+        s_xy: 45.961940777e6
+        s_xz: -45.961940777e6

@@ -181,6 +181,11 @@ namespace seissol::dr {
 struct PlusMinusBasisFunctions {
   std::vector<double> plusSide;
   std::vector<double> minusSide;
+  /// The tractions at the point that the values of the basis functions lack, if the cell on that
+  /// side has further stress fields at the face (see LTSWeakSymmetry): those of each field with the
+  /// amplitude one, along the normal and the two tangents of the face. Empty without such fields.
+  std::vector<double> plusTractions;
+  std::vector<double> minusTractions;
 };
 
 /// The transformations of a fault face of the configuration `Cfg` that the output applies.
@@ -233,6 +238,10 @@ struct OutputPoint {
   /// the barycentric coordinates of the point, by which a linear function over the face takes its
   /// values at the corners
   std::array<double, Face::NumVertices> cornerWeights{};
+  /// what the strength leaves out of the normal stress at the point, for the amplitude one of each
+  /// stress field of the cell on the plus side, and then of each of that on the minus side; empty
+  /// if it leaves out nothing (see StrengthCorrection)
+  std::vector<double> strengthCorrection;
   std::size_t nearestGpIndex{};
   std::size_t nearestInternalGpIndex{};
 };

@@ -33,6 +33,7 @@ import kernels.quantities
 import kernels.sponge
 import kernels.surface_displacement
 import kernels.vtkproject
+import kernels.weak_symmetry
 import yateto
 from yateto import (
     DeviceArchDefinition,
@@ -437,7 +438,7 @@ def main():
         "dQext",
         "spaceTimePredictor",
         "w",
-    ]
+    ] + kernels.weak_symmetry.tensorNames()
 
     unitTests = (
         [] if cmdLineArgs.unit_tests == "none" else cmdLineArgs.unit_tests.split(",")
@@ -531,6 +532,20 @@ def main():
                 isOldGpuInterface,
             )
         )
+
+        # (its products of three tensors are not for the older generators for GPUs)
+        if elementwiseTargets == targets:
+            include_tensors.update(
+                kernels.weak_symmetry.addKernels(
+                    NamespacedGenerator(
+                        generator, namespace=kernels.weak_symmetry.KERNEL_NAMESPACE
+                    ),
+                    adg,
+                    args.matricesDir,
+                    args.drQuadRule,
+                    targets,
+                )
+            )
 
         kernels.plasticity.addKernels(
             generator,
@@ -689,7 +704,8 @@ def main():
                 "gpu_fromCoupledCanonical",
                 # (only TensorForge generates it)
                 "gpu_sponge",
-            ],
+            ]
+            + kernels.weak_symmetry.kernelNames(),
             precompiled=[exchange["summary"] for exchange in exchanges],
         )
 

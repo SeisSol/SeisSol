@@ -42,6 +42,7 @@
 #include "WavePropagation/Solver/Storage.h"
 #include "WavePropagation/Solver/TimeCommon.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -49,6 +50,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <utils/logger.h>
 #include <vector>
 
@@ -138,6 +140,9 @@ bool WaveCluster<Cfg>::planPrediction(const StepParams& params) {
     }
   }
   incrementPerformanceMetrics(ComputePart::Local);
+  for (auto& stage : cellStages_) {
+    stage->countPrediction();
+  }
   return outputs;
 }
 
@@ -188,6 +193,7 @@ void WaveCluster<Cfg>::setTime(double time) {
 
 template <typename Cfg>
 void WaveCluster<Cfg>::finalize() {
+  discretizationStages_.clear();
   cellStages_.clear();
   CellCluster::finalize();
 }
@@ -269,6 +275,10 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
             bufferPointer = integrationBuffer;
           }
 
+          for (auto* stage : discretizationStages_) {
+            stage->beforePrediction(cell, data);
+          }
+
           spacetimeKernel_.computeAder(integrationCoeffs.data(),
                                        timeStepWidth,
                                        data,
@@ -277,8 +287,16 @@ void WaveCluster<Cfg>::computeLocalIntegration(const StepParams& params) {
                                        derivatives[cell],
                                        true);
 
+          for (auto* stage : discretizationStages_) {
+            stage->afterPrediction(cell, data, timeStepWidth, bufferPointer, derivatives[cell]);
+          }
+
           // Compute local integrals (including local boundary conditions)
           localKernel_.computeIntegral(bufferPointer, data, rangeTmp, startTime, timeStepWidth);
+
+          for (auto* stage : discretizationStages_) {
+            stage->afterLocalIntegral(cell, data, timeStepWidth);
+          }
 
           for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
             auto& curFaceDisplacements = data.template get<LTS::FaceDisplacements>()[face];
@@ -345,6 +363,10 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
       computeGraphKey,
       *clusterData_,
       [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+        for (auto* stage : discretizationStages_) {
+          stage->beforePredictionDevice(streamRuntime);
+        }
+
         spacetimeKernel_.computeBatchedAder(integrationCoeffs.data(),
                                             timeStepWidth,
                                             *clusterData_,
@@ -353,7 +375,15 @@ void WaveCluster<Cfg>::computeLocalIntegrationDevice(SEISSOL_GPU_PARAM const Ste
                                             true,
                                             streamRuntime);
 
+        for (auto* stage : discretizationStages_) {
+          stage->afterPredictionDevice(timeStepWidth, streamRuntime);
+        }
+
         localKernel_.computeBatchedIntegral(dataTable, timeStepWidth, streamRuntime);
+
+        for (auto* stage : discretizationStages_) {
+          stage->afterLocalIntegralDevice(timeStepWidth, streamRuntime);
+        }
 
         for (std::size_t face = 0; face < Cell::NumFaces; ++face) {
           const ConditionalKey key(*KernelNames::FaceDisplacements, *ComputationKind::None, face);
@@ -453,6 +483,9 @@ void WaveCluster<Cfg>::computeNeighboringIntegrationDevice(
       computeGraphKey,
       *clusterData_,
       [&](seissol::parallel::runtime::StreamRuntime& streamRuntime) {
+        for (auto* stage : discretizationStages_) {
+          stage->beforeNeighborIntegralDevice(streamRuntime);
+        }
         neighborKernel_.computeBatchedNeighborsIntegral(table, streamRuntime);
       },
       true);
@@ -660,6 +693,10 @@ void WaveCluster<Cfg>::computeNeighboringIntegration(const StepParams& params) {
         faceNeighborsPrefetch[3] = static_cast<real*>(faceNeighbors[cell][3]);
       }
 
+      for (auto* stage : discretizationStages_) {
+        stage->beforeNeighborIntegral(cell, data);
+      }
+
       neighborKernel_.computeNeighborsIntegral(data, timeIntegrated, faceNeighborsPrefetch);
 
       // the stages work on the cell while its data are still in the cache
@@ -690,7 +727,14 @@ void WaveCluster<Cfg>::addCellStage(std::unique_ptr<CellStageBase> stage) {
     logError() << "A cell cluster takes at most" << MaxCellStages << "cell stages.";
   }
   // the configuration is that of the cluster, checked above
-  cellStages_.emplace_back(static_cast<CellStage<Cfg>*>(stage.release()));
+  std::unique_ptr<CellStage<Cfg>> cellStage(static_cast<CellStage<Cfg>*>(stage.release()));
+  if (auto* discretization = dynamic_cast<DiscretizationStage<Cfg>*>(cellStage.get());
+      discretization != nullptr) {
+    discretizationStages_.push_back(discretization);
+  }
+  const auto place = std::ranges::upper_bound(
+      cellStages_, cellStage->order(), {}, [](const auto& other) { return other->order(); });
+  cellStages_.insert(place, std::move(cellStage));
 }
 
 #define SEISSOL_INSTANTIATE(Cfg) template class WaveCluster<Cfg>;

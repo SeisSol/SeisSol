@@ -3724,9 +3724,10 @@ def _compare_antiplane_case(
     if args.solutions:
         # the key holds all that the solution is computed from, and nothing of
         # the case otherwise, so that cases share it that pose the same problem
-        # on other meshes, take the discrete normal stress in another way, or
-        # report the slip rate in another one
+        # on other meshes, take the discrete stress in another way, or report the
+        # slip rate in another one
         discrete = (
+            "faultstresssymmetry",
             "sliprateoutputtype",
             "strengthnormalstress",
             "strengthnormalstressweightexponent",

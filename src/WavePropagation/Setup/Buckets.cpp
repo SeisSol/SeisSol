@@ -25,8 +25,10 @@
 
 #include <array>
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <utils/logger.h>
 #include <vector>
 #include <yateto/InitTools.h>
@@ -157,9 +159,19 @@ constexpr auto callForBuffer(BufferType type, F caller) {
   }
 }
 
+/// The number of values that the buffer `BufferT` of type `type` of a cell takes, with
+/// `behindDerivatives` of them behind its derivatives.
+template <typename BufferT>
+constexpr std::size_t valuesOf(BufferType type, std::size_t behindDerivatives) {
+  return BufferT::Size + (type == BufferType::Derivatives ? behindDerivatives : 0);
+}
+
 template <typename Cfg>
-std::vector<solver::RemoteCluster> allocateTransferInfo(
-    const LTS::Storage& storage, LTS::Layer& layer, const std::vector<RemoteCellRegion>& regions) {
+std::vector<solver::RemoteCluster>
+    allocateTransferInfo(const LTS::Storage& storage,
+                         LTS::Layer& layer,
+                         const std::vector<RemoteCellRegion>& regions,
+                         std::size_t behindDerivatives) {
   const auto* cellInformation = layer.var<LTS::CellInformation>();
   BucketManager manager;
 
@@ -171,7 +183,8 @@ std::vector<solver::RemoteCluster> allocateTransferInfo(
     if (hasBuffer) {
       callForBuffer<Cfg>(type, [&](auto typeHelper) {
         using Buf = decltype(typeHelper);
-        auto* offset = manager.markAllocate<Real<Cfg>>(Buf::Size * typeSize);
+        auto* offset =
+            manager.markAllocate<Real<Cfg>>(valuesOf<Buf>(type, behindDerivatives) * typeSize);
         layer.var<typename Buf::Type>(Cfg())[index] = offset;
         layer.var<typename Buf::TypeDevice>(Cfg())[index] = offset;
       });
@@ -248,12 +261,14 @@ template <typename Cfg, typename BufferT>
 void setupBucketsOfCell(LTS::Layer& layer,
                         std::size_t cell,
                         BufferT* buffers,
-                        BufferT* buffersDevice) {
+                        BufferT* buffersDevice,
+                        std::size_t behindDerivatives) {
   for (std::size_t type = 0; type < BufferCount; ++type) {
     callForBuffer<Cfg>(static_cast<BufferType>(type), [&](auto typeHelper) {
       using Buf = decltype(typeHelper);
       auto*& pointer = layer.var<typename Buf::Type>(Cfg())[cell];
-      initBucketItem(pointer, buffers, Buf::Size, true);
+      initBucketItem(
+          pointer, buffers, valuesOf<Buf>(static_cast<BufferType>(type), behindDerivatives), true);
       assert(!layer.var<LTS::CellInformation>()[cell].ltsSetup.hasBuffer(
                  static_cast<BufferType>(type)) ||
              pointer != nullptr || layer.getIdentifier().halo == HaloType::Ghost);
@@ -275,7 +290,9 @@ void setupBucketsOfCell(LTS::Layer& layer,
 }
 
 template <typename Cfg>
-void setupBuckets(LTS::Layer& layer, std::vector<solver::RemoteCluster>& comm) {
+void setupBuckets(LTS::Layer& layer,
+                  std::vector<solver::RemoteCluster>& comm,
+                  std::size_t behindDerivatives) {
   Real<Cfg>* buffers = nullptr;
   Real<Cfg>* buffersDevice = nullptr;
   LTS::withBuffersOf(layer, [&](auto bucket) {
@@ -285,7 +302,7 @@ void setupBuckets(LTS::Layer& layer, std::vector<solver::RemoteCluster>& comm) {
 
 #pragma omp parallel for schedule(static)
   for (std::size_t cell = 0; cell < layer.size(); ++cell) {
-    setupBucketsOfCell<Cfg>(layer, cell, buffers, buffersDevice);
+    setupBucketsOfCell<Cfg>(layer, cell, buffers, buffersDevice, behindDerivatives);
   }
 
 #ifndef NDEBUG
@@ -300,9 +317,9 @@ void setupBuckets(LTS::Layer& layer, std::vector<solver::RemoteCluster>& comm) {
         using Buf = decltype(typeHelper);
         const auto address =
             reinterpret_cast<std::uintptr_t>(layer.var<typename Buf::Type>(Cfg())[cell]);
+        const auto size = valuesOf<Buf>(static_cast<BufferType>(type), behindDerivatives);
         const bool insideBucket =
-            address >= bucketBase &&
-            address + Buf::Size * sizeof(Real<Cfg>) <= bucketBase + bucketSize;
+            address >= bucketBase && address + size * sizeof(Real<Cfg>) <= bucketBase + bucketSize;
         assert(address == 0 || insideBucket);
       });
     }
@@ -432,13 +449,18 @@ void setupCoupling(LTS::Layer& layer) {
 
 } // namespace
 
-solver::HaloCommunication bucketsAndCommunication(LTS::Storage& storage, const MeshLayout& layout) {
+solver::HaloCommunication
+    bucketsAndCommunication(LTS::Storage& storage,
+                            const MeshLayout& layout,
+                            const std::function<std::size_t(ConfigId)>& valuesBehindDerivatives) {
   std::vector<std::vector<solver::RemoteCluster>> commInfo(storage.getColorMap().size());
 
   // the buffers of a layer are in the reals of its configuration
   for (auto& layer : storage.leaves()) {
-    commInfo[layer.id()] = dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
-      return allocateTransferInfo<decltype(cfg)>(storage, layer, layout[layer.id()].regions);
+    const auto config = layer.getIdentifier().config;
+    commInfo[layer.id()] = dispatchConfig(config, [&](auto cfg) {
+      return allocateTransferInfo<decltype(cfg)>(
+          storage, layer, layout[layer.id()].regions, valuesBehindDerivatives(config));
     });
   }
 
@@ -450,8 +472,10 @@ solver::HaloCommunication bucketsAndCommunication(LTS::Storage& storage, const M
   storage.allocateBuckets();
 
   for (auto& layer : storage.leaves()) {
-    dispatchConfig(layer.getIdentifier().config,
-                   [&](auto cfg) { setupBuckets<decltype(cfg)>(layer, commInfo[layer.id()]); });
+    const auto config = layer.getIdentifier().config;
+    dispatchConfig(config, [&](auto cfg) {
+      setupBuckets<decltype(cfg)>(layer, commInfo[layer.id()], valuesBehindDerivatives(config));
+    });
   }
   for (auto& layer : storage.leaves(Ghost)) {
     dispatchConfig(layer.getIdentifier().config,

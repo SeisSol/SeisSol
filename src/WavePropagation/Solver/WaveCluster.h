@@ -152,6 +152,8 @@ class WaveCluster : public CellCluster {
   //! MaxCellStages of them, whose counts the loop over the cells sums up without allocating
   static constexpr std::size_t MaxCellStages = 4;
   std::vector<std::unique_ptr<CellStage<Cfg>>> cellStages_;
+  //! those of them that work between the parts of a step as well
+  std::vector<DiscretizationStage<Cfg>*> discretizationStages_;
 
   std::array<PerformanceEstimate, static_cast<std::size_t>(ComputePart::NumComputeParts)>
       estimate_{};

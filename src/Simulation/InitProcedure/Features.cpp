@@ -10,6 +10,7 @@
 #include "Core/Memory/SimulationSettings.h"
 #include "Features/DynamicRupture/Output/FaultOutputParameters.h"
 #include "Features/DynamicRupture/Setup/DynamicRuptureFeature.h"
+#include "Features/DynamicRupture/Setup/WeakSymmetryFeature.h"
 #include "Features/Plasticity/Setup/PlasticityFeature.h"
 #include "Features/SourceTerm/Setup/SourceTermFeature.h"
 #include "Features/Sponge/Setup/SpongeFeature.h"
@@ -19,6 +20,7 @@
 #include "WavePropagation/Output/IntegrationFeature.h"
 
 #include <memory>
+#include <utility>
 #include <variant>
 
 namespace seissol::initializer::initprocedure {
@@ -70,14 +72,23 @@ void makeFeatures(seissol::SeisSol& seissolInstance, const SimulationSettings& s
   engine.addFeature(std::make_unique<kernels::SpongeFeature>(
       seissolInstance, parameters.sponge, engine.globalDataStore()));
   engine.addFeature(std::make_unique<kernels::IntegrationFeature>(settings.integrate));
-  engine.addFeature(std::make_unique<dr::DynamicRuptureFeature>(seissolInstance,
-                                                                parameters.drParameters,
-                                                                seissolInstance.meshReader(),
-                                                                faultOutputs(parameters.output),
-                                                                engine.dofSync(),
-                                                                settings.copyCount(),
-                                                                engine.globalDataStore(),
-                                                                parameters.timeStepping.endTime));
+  auto faults = std::make_unique<dr::DynamicRuptureFeature>(seissolInstance,
+                                                            parameters.drParameters,
+                                                            seissolInstance.meshReader(),
+                                                            faultOutputs(parameters.output),
+                                                            engine.dofSync(),
+                                                            settings.copyCount(),
+                                                            engine.globalDataStore(),
+                                                            parameters.timeStepping.endTime);
+  auto& faultFaces = faults->storage();
+  engine.addFeature(std::move(faults));
+  // after the faults, whose faces it completes
+  engine.addFeature(std::make_unique<dr::WeakSymmetryFeature>(seissolInstance,
+                                                              parameters.drParameters,
+                                                              faultFaces,
+                                                              engine.dofSync(),
+                                                              settings.copyCount(),
+                                                              engine.globalDataStore()));
   engine.addFeature(std::make_unique<sourceterm::SourceTermFeature>(
       parameters.source, seissolInstance.meshReader(), engine.backmap(), settings));
   engine.addFeature(std::make_unique<physics::TimeMirrorFeature>(seissolInstance,

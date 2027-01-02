@@ -284,7 +284,7 @@ void checkOrder() {
 
   // the slip rate of a sub-step is the one at its end, and the strength there the one at its start
   const double box = errorOfBox(1, Steps);
-  CHECK(box > 0.05);
+  CHECK(box > 0.3 / dr::misc::TimeSteps<Cfg>);
   CHECK(std::log2(box / errorOfBox(1, 2 * Steps)) == doctest::Approx(1).epsilon(0.1));
 
   // the slip rate at the start of a step is a guess of the first order for that at its time points;

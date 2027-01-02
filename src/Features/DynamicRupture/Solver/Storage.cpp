@@ -60,6 +60,16 @@ void DynamicRupture::addTo(Storage& storage) {
   storage.add<Traction2>(mask, Alignment, allocationModeDR());
   storage.add<QInterpolatedPlus>(mask, Alignment, allocationModeDR());
   storage.add<QInterpolatedMinus>(mask, Alignment, allocationModeDR());
+  const auto nowhere = LayerMask(Ghost) | LayerMask(Copy) | LayerMask(Interior);
+  const auto fieldsMask = weakSymmetry ? mask : nowhere;
+  storage.add<TractionOfFieldsPlus>(fieldsMask, Alignment, allocationModeDR(), true);
+  storage.add<TractionOfFieldsMinus>(fieldsMask, Alignment, allocationModeDR(), true);
+  storage.add<AmplitudesPlus>(fieldsMask, Alignment, AllocationMode::HostOnly, true);
+  storage.add<AmplitudesMinus>(fieldsMask, Alignment, AllocationMode::HostOnly, true);
+  const auto correctionMask = strengthCorrection ? mask : nowhere;
+  storage.add<StrengthCorrectionMatrix>(correctionMask, Alignment, allocationModeDR(), true);
+  storage.add<StepAmplitudesPlus>(correctionMask, Alignment, allocationModeDR(), true);
+  storage.add<StepAmplitudesMinus>(correctionMask, Alignment, allocationModeDR(), true);
 
   if constexpr (isDeviceOn()) {
     storage.add<IdofsPlusOnDevice>(LayerMask(), Alignment, AllocationMode::DeviceOnly);

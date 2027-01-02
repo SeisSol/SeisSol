@@ -110,7 +110,7 @@ With thermal pressurization, **P_n** and **Pn0** are the effective normal stress
 
 In a poroelastic medium, **P_n** and **Pn0** do not include the pore pressure of the medium, although the friction acts on the normal stress with it (see :ref:`faults in porous media<faults-in-porous-media>`).
 The strength of the fault is therefore not **Mud** times **Pn0** there.
-It is not with :ref:`strengthNormalStress = 'average' or 'linear'<strength-normal-stress>` either: **P_n** and **Pn0** are the normal stress at the point, and the strength takes a fit of its changes over the face.
+It is not with :ref:`strengthNormalStress = 'average', 'linear' or 'corrected'<strength-normal-stress>` either: **P_n** and **Pn0** are the normal stress at the point, and the strength takes a fit of its changes over the face, or leaves out what the cells at the fault make up of them.
 With the :ref:`regularization after Prakash and Clifton<prakash-clifton>`, the strength follows **Mud** times **Pn0** with a delay.
 
 Tractions of kinematic sources

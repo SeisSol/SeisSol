@@ -8,6 +8,7 @@
 #ifndef SEISSOL_SRC_CORE_TIMESTEPPING_FEATURE_H_
 #define SEISSOL_SRC_CORE_TIMESTEPPING_FEATURE_H_
 
+#include "Core/Common/ConfigRegistry.h"
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Memory/Descriptor/LTS.h"
@@ -84,6 +85,11 @@ class Feature {
 
   /// adds the variables of the feature to the storage of the cells, before it gets allocated
   virtual void addStorage(LTS::Storage& /*cells*/) {}
+
+  /// how many values the feature keeps behind the derivatives of every cell of the configuration
+  /// `config`, a multiple of the alignment: what the faces of the cell read with them, also those
+  /// on other ranks (see LTS::Derivatives); at most one feature of a run keeps any
+  [[nodiscard]] virtual std::size_t valuesBehindDerivatives(ConfigId /*config*/) const { return 0; }
 
   /// notes what the feature needs on the cells of `cells` (e.g. which of them may yield), once
   /// they are laid out in their layers; before their scratchpads get sized on a device
