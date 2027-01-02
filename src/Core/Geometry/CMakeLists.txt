@@ -7,6 +7,7 @@
 
 add_library(seissol-geometry OBJECT
     AbsorbingLayer.cpp
+    BoxGrid.cpp
     BoxMesh.cpp
     CellToVertexArray.cpp
     CellTransform.cpp

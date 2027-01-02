@@ -35,6 +35,7 @@
 #ifdef USE_HDF
 #include "Core/Geometry/BoxMesh.h"
 #include "Core/Geometry/PUMLReader.h"
+#include "Simulation/InitProcedure/CubeGenerator.h"
 
 #include <hdf5.h>
 #endif // defined(USE_HDF)
@@ -188,41 +189,17 @@ std::unique_ptr<seissol::geometry::PUMLReader>
                                                          seissolParams.mesh.absorbingLayers);
 }
 
-/// The boundary tag of the cube generator for a periodic axis, on both of its ends.
-constexpr unsigned int PeriodicCubeTag = 6;
-
 /**
- * The reader of the box of the cube generator of the run (see geometry::readBoxMesh()), with the
- * face map `faceMap`, which has to outlive it: centered at (cubetx, cubety, cubetz) with the extent
- * (cubesx, cubesy, cubesz), of cubex x cubey x cubez cubes, with the boundary tags cubeminx to
- * cubemaxz at the ends of its axes, where 6 at both ends of an axis makes it periodic; all of that
- * before `transform` and the layers `layers` in front of its absorbing boundary.
+ * The reader of the box of the cube generator of the run (see cubeGeneratorBox()), with the face
+ * map `faceMap`, which has to outlive it; before `transform` and the layers `layers` in front of
+ * its absorbing boundary.
  */
 std::unique_ptr<seissol::geometry::PUMLReader>
     generateCube(const seissol::initializer::parameters::CubeGeneratorParameters& cube,
                  const seissol::initializer::parameters::MeshTransform& transform,
                  const seissol::initializer::parameters::AbsorbingLayerParameters& layers,
                  const seissol::FaceMap& faceMap) {
-  const std::array<std::array<unsigned int, 2>, Cell::Dim> tags{{{cube.cubeMinX, cube.cubeMaxX},
-                                                                 {cube.cubeMinY, cube.cubeMaxY},
-                                                                 {cube.cubeMinZ, cube.cubeMaxZ}}};
-  const std::array<double, Cell::Dim> extent{cube.cubeSx, cube.cubeSy, cube.cubeSz};
-  const std::array<double, Cell::Dim> center{cube.cubeTx, cube.cubeTy, cube.cubeTz};
-
-  seissol::geometry::BoxMeshSpec spec;
-  spec.cubes = {cube.cubeX, cube.cubeY, cube.cubeZ};
-  for (std::size_t d = 0; d < Cell::Dim; ++d) {
-    const bool lower = tags[d][0] == PeriodicCubeTag;
-    const bool upper = tags[d][1] == PeriodicCubeTag;
-    if (lower != upper) {
-      logError() << "The cube generator makes an axis periodic with the boundary tag 6 at both of"
-                 << "its ends; axis" << d << "has it at one end only.";
-    }
-    spec.periodic[d] = lower;
-    spec.boundaryTags[d] = {tags[d][0], tags[d][1]};
-    spec.extent[d] = extent[d];
-    spec.origin[d] = center[d] - extent[d] / 2;
-  }
+  const auto spec = cubeGeneratorBox(cube);
   logInfo() << "Generating a box of" << spec.cubes[0] << "x" << spec.cubes[1] << "x"
             << spec.cubes[2] << "cubes (the cube generator).";
   return seissol::geometry::readBoxMesh(spec, faceMap, transform, layers);

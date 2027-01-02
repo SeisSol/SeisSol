@@ -7,6 +7,7 @@
 
 #include <doctest.h>
 
+#include "BoxFault.t.h"              // IWYU pragma: keep
 #include "BoxMesh.t.h"               // IWYU pragma: keep
 #include "Extrusion.t.h"             // IWYU pragma: keep
 #include "HighOrderPuml.t.h"         // IWYU pragma: keep

@@ -15,6 +15,7 @@
 #include "Core/Common/Json.h"
 #include "Core/Data/DataReader.h"
 #include "Core/Data/ParameterReader.h"
+#include "Core/Geometry/BoxMesh.h"
 #include "Core/Geometry/CellToVertexArray.h"
 #include "Core/Geometry/Extrusion.h"
 #include "Core/Geometry/FaceMap.h"
@@ -31,6 +32,7 @@
 #include "Features/SourceTerm/Setup/FSRMReader.h"
 #include "Features/SourceTerm/SourceParameters.h"
 #include "Features/Sponge/SpongeParameters.h"
+#include "Simulation/InitProcedure/CubeGenerator.h"
 #include "Simulation/InitProcedure/Internal/FaceTypeCheck.h"
 #include "Simulation/Parameters/CubeGeneratorParameters.h"
 #include "Simulation/Parameters/OutputParameters.h"
@@ -251,11 +253,11 @@ json::Value meshSection(const parameters::MeshParameters& mesh,
   json::Value section;
   section["file"] = mesh.meshFileName;
   if (mesh.meshFormat == parameters::MeshFormat::CubeGenerator) {
-    // no mesh file to check: the box of cubes, each cut into six cells (see geometry::readBoxMesh)
+    // no mesh file to check: a box of cubes (see geometry::readBoxMesh)
+    const auto box = initprocedure::cubeGeneratorBox(cube);
     section["format"] = "cubeGenerator";
-    section["cells"] = 6 * static_cast<std::uint64_t>(cube.cubeX) * cube.cubeY * cube.cubeZ;
-    section["vertices"] =
-        static_cast<std::uint64_t>(cube.cubeX + 1) * (cube.cubeY + 1) * (cube.cubeZ + 1);
+    section["cells"] = static_cast<std::uint64_t>(geometry::boxCellCount(box));
+    section["vertices"] = static_cast<std::uint64_t>(geometry::boxVertexCount(box));
     return section;
   }
   section["format"] = "puml";

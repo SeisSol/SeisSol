@@ -296,6 +296,24 @@ The ``&CubeGenerator`` section describes the box:
 All cells are in mesh group 1.
 The cells are partitioned with the partitioning library of ``&MeshNml``, as those of a mesh file.
 
+The box can have a fault, a rectangle in a plane across one of its axes, and cubes that are small at the fault and grow from there to the ends of the box:
+
+.. code-block:: fortran
+
+  cubeFaultX = '-15000 15000' ! the two ends of the fault along two of the axes ...
+  cubeFaultY = '0'            ! ... and its only coordinate along the axis it is normal to
+  cubeFaultZ = '-15000 0'
+  cubeFaultTag = 3            ! its boundary tag: 3, or 65 and more (see the fault tagging)
+  cubeH = 1500                ! the size of the cubes at the fault, in place of cubeX, cubeY and cubeZ
+  cubeGrowth = 1.3            ! each cube outside is at most that many times as large as the one before it
+  cubeMirror = 1              ! cubes next to each other are cut as mirror images (the default with a fault)
+
+SeisSol adapts ``cubeH`` and ``cubeGrowth`` a little, for the cubes to fill the box and to end where the fault does.
+Without a fault, ``cubeH`` is the size of all cubes.
+With ``cubeX``, ``cubeY`` and ``cubeZ``, all cubes have the same size, and the fault has to end at their boundaries.
+Mirrored cubes make the cells on both sides of the fault mirror images of each other, which keeps the normal stress on a plane fault free of errors of the mesh.
+:ref:`The first example <a_first_example>` uses such a box.
+
 Dynamic rupture
 ~~~~~~~~~~~~~~~
 

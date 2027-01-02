@@ -15,6 +15,7 @@ add_library(seissol-simulation OBJECT
     BuiltConfigs.cpp
     EnergyOutput.cpp
     Estimator.cpp
+    InitProcedure/CubeGenerator.cpp
     InitProcedure/Features.cpp
     InitProcedure/Init.cpp
     InitProcedure/InitIO.cpp

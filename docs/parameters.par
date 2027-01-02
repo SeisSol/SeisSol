@@ -160,6 +160,30 @@ scalingmatrixz = '0.0 0.0 1.0'  ! the receivers, the sources, the models of the 
 showEdgeCutStatistics = 0   ! 1: log how many faces the ranks share with others (mean, standard deviation, least, median and most)
 /
 
+! The box of meshgenerator = 'cubegenerator', see docs/parameter-file.rst (not read otherwise)
+&CubeGenerator
+cubeX = 2       ! the cubes along each axis; each cube is cut into six cells
+cubeY = 2
+cubeZ = 2
+cubeS = 100     ! the extent of the box along all axes (or cubeSx, cubeSy, cubeSz), and its center
+cubeTx = 0
+cubeTy = 0
+cubeTz = 0
+cubeMinX = 6    ! the boundary tags at the ends of each axis; 6 at both ends makes it periodic
+cubeMaxX = 6
+cubeMinY = 6
+cubeMaxY = 6
+cubeMinZ = 6
+cubeMaxZ = 6
+!cubeH = 50                 ! the size of the cubes at the fault, in place of cubeX, cubeY and cubeZ
+!cubeGrowth = 1.3           ! how much larger than the one before it a cube outside of the fault is at most
+!cubeFaultX = '-50 50'      ! a fault: its ends along two axes, and its coordinate along the third
+!cubeFaultY = '0'
+!cubeFaultZ = '-50 50'
+!cubeFaultTag = 3           ! the boundary tag of the fault
+!cubeMirror = 1             ! cut cubes next to each other as mirror images (the default with a fault)
+/
+
 ! (optional) A layer at the absorbing boundary of the mesh, in which the waves decay (see docs/sponge.rst). SeisSol makes
 ! the cells for it. The facemapfile can give the faces with some tags a layer of their own.
 &AbsorbingLayer
