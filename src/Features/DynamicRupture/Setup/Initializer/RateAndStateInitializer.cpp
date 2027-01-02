@@ -9,24 +9,19 @@
 
 #include "Core/Common/ConfigDispatch.h"
 #include "Core/Common/Real.h"
-#include "Core/Data/DataReader.h"
 #include "Core/Memory/Tree/Layer.h"
-#include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/RateAndStateCommon.h"
 #include "Features/DynamicRupture/Setup/Initializer/BaseDRInitializer.h"
+#include "Features/DynamicRupture/Setup/Initializer/InitialStress.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <memory>
-#include <set>
 #include <string>
 #include <unordered_map>
-#include <utility>
 #include <utils/logger.h>
-#include <vector>
 
 namespace seissol::dr::initializer {
 void RateAndStateInitializer::readFault(DynamicRupture::Storage& drStorage) {
@@ -68,16 +63,10 @@ void RateAndStateInitializer::deriveInitialState(DynamicRupture::Storage& drStor
       auto* rsMuW = layer.var<LTSRateAndState::RsMuW>(Cfg());
       auto* rsB = layer.var<LTSRateAndState::RsB>(Cfg());
 
-      auto* convergenceInner = layer.var<LTSRateAndState::ConvergenceInner>(Cfg());
-      auto* convergenceOuter = layer.var<LTSRateAndState::ConvergenceOuter>(Cfg());
+      auto* unconvergedSlipRates = layer.var<LTSRateAndState::UnconvergedSlipRates>(Cfg());
+      auto* unconvergedStates = layer.var<LTSRateAndState::UnconvergedStates>(Cfg());
 
-      // the stress the fault starts out under, which is every source that is in effect at the
-      // beginning of the simulation and not only the initial state
-      const auto sourceCount = stressSourceCount(*drParameters_);
-      const auto* stressSources = layer.var<LTSRateAndState::StressSourceInFaultCS>(Cfg());
-      const auto* stressSourcePressure = layer.var<LTSRateAndState::StressSourcePressure>(Cfg());
-      const auto* stressSourceOnset = layer.var<LTSRateAndState::StressSourceOnset>(Cfg());
-      const auto* stressSourceRiseTime = layer.var<LTSRateAndState::StressSourceRiseTime>(Cfg());
+      const InitialStress<Cfg> initialStress(layer, *drParameters_);
 
       const auto initialSlipRate =
           misc::magnitude(drParameters_->rsInitialSlipRate1, drParameters_->rsInitialSlipRate2);
@@ -94,8 +83,8 @@ void RateAndStateInitializer::deriveInitialState(DynamicRupture::Storage& drStor
           slipRate1[ltsFace][pointIndex] = drParameters_->rsInitialSlipRate1;
           slipRate2[ltsFace][pointIndex] = drParameters_->rsInitialSlipRate2;
 
-          convergenceInner[ltsFace][pointIndex] = true;
-          convergenceOuter[ltsFace][pointIndex] = true;
+          unconvergedSlipRates[ltsFace][pointIndex] = 0;
+          unconvergedStates[ltsFace][pointIndex] = 0;
 
           if (rsF0Param) {
             rsF0[ltsFace][pointIndex] = drParameters_->rsF0;
@@ -108,23 +97,11 @@ void RateAndStateInitializer::deriveInitialState(DynamicRupture::Storage& drStor
           }
 
           // compute initial friction and state
-          const auto initialStress = stressAtTime<Cfg>(&stressSources[ltsFace * sourceCount],
-                                                       &stressSourceRiseTime[ltsFace * sourceCount],
-                                                       &stressSourceOnset[ltsFace * sourceCount],
-                                                       sourceCount,
-                                                       pointIndex,
-                                                       static_cast<real>(0.0));
-          const auto mediumPressure =
-              pressureAtTime<Cfg>(&stressSourcePressure[ltsFace * sourceCount],
-                                  &stressSourceRiseTime[ltsFace * sourceCount],
-                                  &stressSourceOnset[ltsFace * sourceCount],
-                                  sourceCount,
-                                  pointIndex,
-                                  static_cast<real>(0.0));
+          const auto stress = initialStress.stress(ltsFace, pointIndex);
           const auto stateAndFriction = computeInitialStateAndFriction(
-              initialStress[XY],
-              initialStress[XZ],
-              initialStress[XX] + mediumPressure - initialPorePressure,
+              stress[XY],
+              stress[XZ],
+              initialStress.normalStress(ltsFace, pointIndex) - initialPorePressure,
               rsA[ltsFace][pointIndex],
               rsB[ltsFace][pointIndex],
               rsSl0[ltsFace][pointIndex],
@@ -269,157 +246,6 @@ RateAndStateInitializer::StateAndFriction
         rsF0 + directEffect - rsB * result.stateVariable / (result.stateVariable + rsSl0);
   }
   return result;
-}
-
-ThermalPressurizationInitializer::ThermalPressurizationInitializer(
-    const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters,
-    const std::set<std::string>& faultParameterNames)
-    : drParameters_(drParameters), faultParameterNames_(faultParameterNames) {}
-
-void ThermalPressurizationInitializer::deriveInitialState(DynamicRupture::Storage& drStorage) {
-  for (auto& layer : drStorage.leaves(Ghost)) {
-    dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
-      using Cfg = decltype(cfg);
-      using real = Real<Cfg>;
-      real(*temperature)[misc::NumPaddedPoints<Cfg>] =
-          layer.var<LTSThermalPressurization::Temperature>(Cfg());
-      real(*pressure)[misc::NumPaddedPoints<Cfg>] =
-          layer.var<LTSThermalPressurization::Pressure>(Cfg());
-      auto* theta = layer.var<LTSThermalPressurization::Theta>(Cfg());
-      auto* pressureSpectrum = layer.var<LTSThermalPressurization::PressureSpectrum>(Cfg());
-
-      for (std::size_t ltsFace = 0; ltsFace < layer.size(); ++ltsFace) {
-        for (std::uint32_t pointIndex = 0; pointIndex < misc::NumPaddedPoints<Cfg>; ++pointIndex) {
-          temperature[ltsFace][pointIndex] = drParameters_->initialTemperature;
-          pressure[ltsFace][pointIndex] = drParameters_->initialPressure;
-          for (std::size_t tpGridPointIndex = 0; tpGridPointIndex < drParameters_->tpGridPoints;
-               ++tpGridPointIndex) {
-            const std::size_t gridIndex = ltsFace * drParameters_->tpGridPoints + tpGridPointIndex;
-            theta[gridIndex][pointIndex] = 0.0;
-            pressureSpectrum[gridIndex][pointIndex] = 0.0;
-          }
-        }
-      }
-    });
-  }
-}
-
-void ThermalPressurizationInitializer::addAdditionalParameters(
-    std::unordered_map<std::string, void*>& parameterToStorageMap, DynamicRupture::Layer& layer) {
-  dispatchConfig(layer.getIdentifier().config, [&](auto cfg) {
-    using Cfg = decltype(cfg);
-    using real = Real<Cfg>;
-    real(*halfWidthShearZone)[misc::NumPaddedPoints<Cfg>] =
-        layer.var<LTSThermalPressurization::HalfWidthShearZone>(Cfg());
-    real(*hydraulicDiffusivity)[misc::NumPaddedPoints<Cfg>] =
-        layer.var<LTSThermalPressurization::HydraulicDiffusivity>(Cfg());
-
-    const auto halfWidthShearZoneName =
-        faultNameAlternatives({"tp_halfWidthShearZone", "TP_half_width_shear_zone"});
-    const auto hydraulicDiffusivityName =
-        faultNameAlternatives({"tp_hydraulicDiffusivity", "alpha_hy"});
-
-    parameterToStorageMap.insert(
-        {halfWidthShearZoneName, reinterpret_cast<real*>(halfWidthShearZone)});
-    parameterToStorageMap.insert(
-        {hydraulicDiffusivityName, reinterpret_cast<real*>(hydraulicDiffusivity)});
-  });
-}
-
-RateAndStateThermalPressurizationInitializer::RateAndStateThermalPressurizationInitializer(
-    const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters,
-    const FaultMesh& faultMesh,
-    data::ModelLoader models)
-    : RateAndStateInitializer(drParameters, faultMesh, std::move(models)),
-      ThermalPressurizationInitializer(drParameters,
-                                       RateAndStateInitializer::faultParameterNames_) {}
-
-RateAndStateThermalPressurizationInitializer::RateAndStateThermalPressurizationInitializer(
-    const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters)
-    : RateAndStateInitializer(drParameters),
-      ThermalPressurizationInitializer(drParameters,
-                                       RateAndStateInitializer::faultParameterNames_) {}
-
-void RateAndStateThermalPressurizationInitializer::deriveInitialState(
-    DynamicRupture::Storage& drStorage) {
-  RateAndStateInitializer::deriveInitialState(drStorage);
-  ThermalPressurizationInitializer::deriveInitialState(drStorage);
-}
-
-void RateAndStateThermalPressurizationInitializer::addAdditionalParameters(
-    std::unordered_map<std::string, void*>& parameterToStorageMap, DynamicRupture::Layer& layer) {
-  RateAndStateInitializer::addAdditionalParameters(parameterToStorageMap, layer);
-  ThermalPressurizationInitializer::addAdditionalParameters(parameterToStorageMap, layer);
-}
-
-RateAndStateFastVelocityThermalPressurizationInitializer::
-    RateAndStateFastVelocityThermalPressurizationInitializer(
-        const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters,
-        const FaultMesh& faultMesh,
-        data::ModelLoader models)
-    : RateAndStateFastVelocityInitializer(drParameters, faultMesh, std::move(models)),
-      ThermalPressurizationInitializer(drParameters,
-                                       RateAndStateFastVelocityInitializer::faultParameterNames_) {}
-
-RateAndStateFastVelocityThermalPressurizationInitializer::
-    RateAndStateFastVelocityThermalPressurizationInitializer(
-        const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters)
-    : RateAndStateFastVelocityInitializer(drParameters),
-      ThermalPressurizationInitializer(drParameters,
-                                       RateAndStateFastVelocityInitializer::faultParameterNames_) {}
-
-void RateAndStateFastVelocityThermalPressurizationInitializer::deriveInitialState(
-    DynamicRupture::Storage& drStorage) {
-  RateAndStateFastVelocityInitializer::deriveInitialState(drStorage);
-  ThermalPressurizationInitializer::deriveInitialState(drStorage);
-}
-
-void RateAndStateFastVelocityThermalPressurizationInitializer::addAdditionalParameters(
-    std::unordered_map<std::string, void*>& parameterToStorageMap, DynamicRupture::Layer& layer) {
-  RateAndStateFastVelocityInitializer::addAdditionalParameters(parameterToStorageMap, layer);
-  ThermalPressurizationInitializer::addAdditionalParameters(parameterToStorageMap, layer);
-}
-
-RateAndStateSevereVelocityThermalPressurizationInitializer::
-    RateAndStateSevereVelocityThermalPressurizationInitializer(
-        const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters,
-        const FaultMesh& faultMesh,
-        data::ModelLoader models)
-    : RateAndStateSevereVelocityInitializer(drParameters, faultMesh, std::move(models)),
-      ThermalPressurizationInitializer(
-          drParameters, RateAndStateSevereVelocityInitializer::faultParameterNames_) {}
-
-RateAndStateSevereVelocityThermalPressurizationInitializer::
-    RateAndStateSevereVelocityThermalPressurizationInitializer(
-        const std::shared_ptr<seissol::initializer::parameters::DRParameters>& drParameters)
-    : RateAndStateSevereVelocityInitializer(drParameters),
-      ThermalPressurizationInitializer(
-          drParameters, RateAndStateSevereVelocityInitializer::faultParameterNames_) {}
-
-void RateAndStateSevereVelocityThermalPressurizationInitializer::deriveInitialState(
-    DynamicRupture::Storage& drStorage) {
-  RateAndStateSevereVelocityInitializer::deriveInitialState(drStorage);
-  ThermalPressurizationInitializer::deriveInitialState(drStorage);
-}
-
-void RateAndStateSevereVelocityThermalPressurizationInitializer::addAdditionalParameters(
-    std::unordered_map<std::string, void*>& parameterToStorageMap, DynamicRupture::Layer& layer) {
-  RateAndStateSevereVelocityInitializer::addAdditionalParameters(parameterToStorageMap, layer);
-  ThermalPressurizationInitializer::addAdditionalParameters(parameterToStorageMap, layer);
-}
-
-std::string ThermalPressurizationInitializer::faultNameAlternatives(
-    const std::vector<std::string>& parameter) {
-  for (const auto& name : parameter) {
-    if (faultParameterNames_.contains(name)) {
-      if (name != parameter[0]) {
-        logWarning() << "You are using the deprecated fault parameter name" << name << "for"
-                     << parameter[0];
-      }
-      return name;
-    }
-  }
-  return parameter[0];
 }
 
 } // namespace seissol::dr::initializer

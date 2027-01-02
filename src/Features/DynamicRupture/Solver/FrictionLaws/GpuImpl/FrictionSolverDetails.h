@@ -12,6 +12,7 @@
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/TPCommon.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/FrictionSolverInterface.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/StrengthFit.h"
 #include "GeneratedCode/init.h"
 
 namespace seissol::dr::friction_law::gpu {
@@ -40,6 +41,9 @@ class FrictionSolverDetails : public FrictionSolverInterface<Cfg> {
 
     resampleMatrix_ = globalData->*init::resample<Cfg>::PoolMember;
     devSpaceWeights_ = globalData->*init::quadweights<Cfg>::PoolMember;
+    devStrengthFit_ = strengthFit<Cfg>(*globalData,
+                                       this->drParameters_.strengthNormalStress,
+                                       this->drParameters_.strengthNormalStressWeightExponent);
 
 #ifdef ACL_DEVICE
     // The thermal-pressurization tables are functions of the grid alone, and
@@ -71,6 +75,7 @@ class FrictionSolverDetails : public FrictionSolverInterface<Cfg> {
 
   const real* resampleMatrix_{nullptr};
   const real* devSpaceWeights_{nullptr};
+  StrengthFit<Cfg> devStrengthFit_{};
   real* devTpInverseFourierCoefficients_{nullptr};
   real* devTpGridPoints_{nullptr};
   real* devHeatSource_{nullptr};

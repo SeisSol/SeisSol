@@ -77,7 +77,7 @@ knowing to which extend the CAD model has to be matched.
 | + > Gradation > Rate > e.g. 0.15 will define the coarsening rate
   within the mesh. The smaller the value, the slower the coarsening within the mesh.
 | Click on the fault then + > Mesh Size > Absolute > e.g. 250 to define
-  the on-fault size.
+  the on-fault size; how small it has to be depends on the rupture (see :ref:`cohesive-zone`).
 | Click on the fault then + > Mesh Size Propagation > propagation
   distance: e.g. 1000, scaling Factor e.g. 2. This allows the mesh to remain fine in a box bounding the fault. For example here, the mesh is
   coarsened away from the fault according to the gradation rate set,

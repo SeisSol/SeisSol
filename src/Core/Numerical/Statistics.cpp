@@ -13,7 +13,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
+#include <mpi.h>
+#include <numeric>
 #include <optional>
 #include <vector>
 
@@ -85,4 +88,46 @@ auto seissol::statistics::regression(const RegressionSums& sums) -> std::optiona
   result.slopeError = std::sqrt(residual / (n - 2) / xx);
   result.constantError = result.slopeError * std::sqrt(sums.x2 / n);
   return result;
+}
+
+namespace {
+//! the bins of a Distribution: per factor of two, and the powers of two they span
+constexpr std::size_t BinsPerOctave = 64;
+constexpr double LowestPower = -32;
+constexpr double HighestPower = 32;
+constexpr auto BinCount = static_cast<std::size_t>(HighestPower - LowestPower) * BinsPerOctave;
+} // namespace
+
+seissol::statistics::Distribution::Distribution() : sums_(2 * BinCount) {}
+
+void seissol::statistics::Distribution::add(double value, double weight) {
+  const double power = std::clamp(std::log2(value), LowestPower, HighestPower);
+  const auto bin =
+      std::min(static_cast<std::size_t>((power - LowestPower) * BinsPerOctave), BinCount - 1);
+  sums_[bin] += weight;
+  sums_[BinCount + bin] += weight * power;
+}
+
+void seissol::statistics::Distribution::sumOverRanks() {
+  seissol::Mpi::mpi.allreduceContainer(sums_, MPI_SUM);
+}
+
+double seissol::statistics::Distribution::weight() const {
+  return std::accumulate(sums_.begin(), sums_.begin() + BinCount, 0.0);
+}
+
+double seissol::statistics::Distribution::quantile(double share) const {
+  const double below = share * weight();
+  double sum = 0;
+  double value = 0;
+  for (std::size_t bin = 0; bin < BinCount; ++bin) {
+    if (sums_[bin] > 0) {
+      if (sum > 0 && sum >= below) {
+        break;
+      }
+      sum += sums_[bin];
+      value = std::exp2(sums_[BinCount + bin] / sums_[bin]);
+    }
+  }
+  return value;
 }

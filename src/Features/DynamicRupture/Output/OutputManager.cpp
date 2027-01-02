@@ -108,6 +108,8 @@ void OutputManager::setInputParam(seissol::geometry::MeshReader& userMesher,
     ewOutputBuilder_->setMeshReader(&userMesher);
     ewOutputBuilder_->setParams(elementwise_.value());
     ewOutputBuilder_->setSimulationCount(setup.simulationCount, setup.fusedCount);
+    ewOutputBuilder_->setStrengthNormalStress(drParameters_.strengthNormalStress,
+                                              drParameters_.strengthNormalStressWeightExponent);
   }
   if (!elementwise_.has_value() && pickpointOutputs_.empty()) {
     logInfo() << "No dynamic rupture output enabled";

@@ -21,6 +21,7 @@
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "WavePropagation/Physics/Common.h"
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -44,6 +45,11 @@ class ReceiverBasedOutputBuilder {
   void setSimulationCount(std::size_t numSimulations, std::size_t fusedSimulations) {
     numSimulations_ = numSimulations;
     fusedSimulations_ = fusedSimulations;
+  }
+  /// Where the strength takes the normal stress of the waves from, as in the friction laws.
+  void setStrengthNormalStress(misc::StrengthNormalStress choice, std::uint32_t weightExponent) {
+    strengthNormalStress_ = choice;
+    strengthNormalStressWeightExponent_ = weightExponent;
   }
 
   protected:
@@ -76,6 +82,8 @@ class ReceiverBasedOutputBuilder {
   ::seissol::initializer::StorageBackmap<1>* faceToLtsMap_{nullptr};
   std::size_t numSimulations_{1};
   std::size_t fusedSimulations_{1};
+  misc::StrengthNormalStress strengthNormalStress_{misc::StrengthNormalStress::Point};
+  std::uint32_t strengthNormalStressWeightExponent_{0};
   int localRank_{-1};
 };
 } // namespace seissol::dr::output

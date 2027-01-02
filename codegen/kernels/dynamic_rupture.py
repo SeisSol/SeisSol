@@ -11,7 +11,13 @@ face, the flux that the fault imposes, and the work of the friction."""
 
 import json
 
-from kernels.common import cold_kernel_attrs, generate_kernel_name_prefix
+import numpy as np
+from kernels.common import (
+    cold_kernel_attrs,
+    generate_kernel_name_prefix,
+    numpy_to_tensor,
+    tensor_to_numpy,
+)
 from kernels.multsim import OptionalDimTensor
 from yateto import Scalar, Tensor, ops, simpleParameterSpace
 from yateto.ast.node import Accumulate
@@ -54,6 +60,45 @@ def quadratureRuleF64(path):
                 f"{matrix['name']}F64", shape, spp=values, datatype=Datatype.F64
             )
     return tensors["quadpoints"], tensors["quadweights"]
+
+
+def faceCornerWeights(points):
+    """Return the weights of the corners (0, 0), (1, 0) and (0, 1) of the reference face in the
+    value of a linear function at each of the `points`: their barycentric coordinates.
+    """
+    return np.vstack([1 - points.sum(axis=1), points.T])
+
+
+def strengthFitMatrices(points, weights):
+    """Return the fits of the normal stress over a face that the strength may take.
+
+    Each of them is the polynomial that has the least squares from the values at the `points` of the
+    rule of the face, in the weights W_j = weights_j * (27 xi_j eta_j (1 - xi_j - eta_j))^p, whose
+    second factor is one at the centre of the face and zero on its edges. The matrix of the degree d
+    (0 or 1) and the exponent p (0, 1 or 2), at the key (d, p), gives the values of the polynomial
+    at the corners (0, 0), (1, 0) and (0, 1) of the face from those at the points; in between, the
+    polynomial is linear. Hence it is
+
+        E (V^T W V)^-1 V^T W
+
+    with the monomials 1 (and xi and eta) at the points in V, and at the corners in E. The fit
+    keeps polynomials of its degree, so that the entries of a row add up to one.
+    """
+    corners = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+    bubble = 27 * points[:, 0] * points[:, 1] * (1 - points.sum(axis=1))
+
+    def monomials(where, degree):
+        return np.column_stack([np.ones(len(where)), where])[:, : 1 + 2 * degree]
+
+    fits = {}
+    for degree in range(2):
+        V = monomials(points, degree)
+        for exponent in range(3):
+            WV = (weights * bubble**exponent)[:, None] * V
+            fits[degree, exponent] = monomials(corners, degree) @ np.linalg.solve(
+                V.T @ WV, WV.T
+            )
+    return fits
 
 
 def addKernels(generator, aderdg, matricesDir, drQuadRule, targets, isOldGpuInterface):
@@ -418,12 +463,22 @@ def addKernels(generator, aderdg, matricesDir, drQuadRule, targets, isOldGpuInte
     generator.add("computeImposedStateM", computeImposedStateM)
     generator.add("computeImposedStateP", computeImposedStateP)
 
+    points = tensor_to_numpy(quadpointsF64)
+    strengthFit = [
+        numpy_to_tensor(f"strengthFit({degree},{exponent})", fit)
+        for (degree, exponent), fit in strengthFitMatrices(
+            points, tensor_to_numpy(quadweightsF64)
+        ).items()
+    ]
+
     return {
         db.resample,
         db.quadpoints,
         db.quadweights,
         quadpointsF64,
         quadweightsF64,
+        *strengthFit,
+        numpy_to_tensor("faceCornerWeights", faceCornerWeights(points)),
     }
 
 

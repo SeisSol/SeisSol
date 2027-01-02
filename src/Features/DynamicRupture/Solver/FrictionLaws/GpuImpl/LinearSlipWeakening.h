@@ -14,6 +14,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/GpuImpl/BaseFrictionSolver.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/LinearSlipWeakening.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/NonlinearDamping.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 namespace seissol::dr::friction_law::gpu {
@@ -24,19 +25,31 @@ template <typename Cfg>
 using BiMaterialFault = friction_law::BiMaterialFault<Cfg>;
 template <typename Cfg>
 using TPApprox = friction_law::TPApprox<Cfg>;
+template <typename Cfg>
+using RegularizedTPApprox = friction_law::RegularizedTPApprox<Cfg>;
+template <typename Cfg>
+using CollocatedNoSpecialization = friction_law::Collocation<friction_law::NoSpecialization<Cfg>>;
+template <typename Cfg>
+using CollocatedTPApprox = friction_law::Collocation<friction_law::TPApprox<Cfg>>;
+template <typename Cfg>
+using Undamped = friction_law::Undamped<Cfg>;
+template <typename Cfg>
+using NonlinearDamping = friction_law::NonlinearDamping<Cfg>;
 
 /// The linear slip weakening laws (see friction_law::LinearSlipWeakening) on the device.
-template <typename Cfg, typename SpecializationT>
+template <typename Cfg, typename SpecializationT, typename TPMethod, typename DampingT>
 class LinearSlipWeakeningLaw final
-    : public BaseFrictionSolver<Cfg, LinearSlipWeakeningLaw<Cfg, SpecializationT>>,
-      public LinearSlipWeakening<Cfg, SpecializationT> {
+    : public BaseFrictionSolver<Cfg,
+                                LinearSlipWeakeningLaw<Cfg, SpecializationT, TPMethod, DampingT>>,
+      public LinearSlipWeakening<Cfg, SpecializationT, TPMethod, DampingT> {
   public:
   explicit LinearSlipWeakeningLaw(const FrictionLawParameters<Real<Cfg>>& drParameters)
-      : BaseFrictionSolver<Cfg, LinearSlipWeakeningLaw<Cfg, SpecializationT>>(drParameters) {}
+      : BaseFrictionSolver<Cfg, LinearSlipWeakeningLaw<Cfg, SpecializationT, TPMethod, DampingT>>(
+            drParameters) {}
 
   static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
                                              DynamicRupture::Layer& layerData) {
-    LinearSlipWeakening<Cfg, SpecializationT>::copySpecificStorageDataToLocal(
+    LinearSlipWeakening<Cfg, SpecializationT, TPMethod, DampingT>::copySpecificStorageDataToLocal(
         data, layerData, seissol::initializer::AllocationPlace::Device);
   }
 };

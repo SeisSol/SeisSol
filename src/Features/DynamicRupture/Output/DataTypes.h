@@ -9,6 +9,7 @@
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_DATATYPES_H_
 
 #include "Core/Common/ConfigDispatch.h"
+#include "Core/Common/Constants.h"
 #include "Core/Common/Iterator.h"
 #include "Core/Memory/DataCollector.h"
 #include "Core/Memory/Tree/Backmap.h"
@@ -212,6 +213,11 @@ struct OutputFace {
   /// in the configuration of the face
   ConfigVariantOf<FaceTransform> transform;
 
+  /// The values that the fit of the normal stress has at the corners of the face, as functions of
+  /// the degrees of freedom of the cells. None if the strength takes the normal stress at the point
+  /// (see friction_law::StrengthFit).
+  std::vector<PlusMinusBasisFunctions> strengthFit;
+
   // gather indices into ReceiverOutputData::deviceDataCollector
   std::size_t deviceDataPlus{};
   std::size_t deviceDataMinus{};
@@ -224,6 +230,9 @@ struct OutputFace {
 struct OutputPoint {
   std::size_t faceId{};
   PlusMinusBasisFunctions basisFunctions;
+  /// the barycentric coordinates of the point, by which a linear function over the face takes its
+  /// values at the corners
+  std::array<double, Face::NumVertices> cornerWeights{};
   std::size_t nearestGpIndex{};
   std::size_t nearestInternalGpIndex{};
 };

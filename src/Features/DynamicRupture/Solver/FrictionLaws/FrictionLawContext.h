@@ -15,7 +15,9 @@
 #include "Core/Common/Real.h"
 #include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolver.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/StrengthFit.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/kernel.h"
@@ -83,13 +85,30 @@ struct FrictionLawArgs {
   const real* __restrict tpInverseFourierCoefficients{nullptr};
   const real* __restrict tpGridPoints{nullptr};
   const real* __restrict heatSource{nullptr};
+  /// where the strength takes the normal stress of the waves from, unless it is the one at the
+  /// point
+  StrengthFit<Cfg> strengthFit{};
 
   real timeWeights[misc::TimeSteps<Cfg>]{};
   real deltaT[misc::TimeSteps<Cfg>]{};
+  /// see FrictionSolver::FrictionTime
+  real slipTimes[misc::TimeSteps<Cfg> + 1]{};
+  real slipIntegrals[misc::TimeSteps<Cfg> + 1][misc::TimeSteps<Cfg>]{};
   real fullUpdateTime{};
 
   // if not null, the time at the start of the step, read on the device instead of fullUpdateTime
   const double* __restrict clock{nullptr};
+
+  /// Takes the time points of the step `frictionTime` and their weights in the integral over it.
+  void setTimePoints(const FrictionSolver::FrictionTime& frictionTime, const double* weights) {
+    constexpr std::size_t TimeSteps = misc::TimeSteps<Cfg>;
+    std::copy_n(weights, TimeSteps, timeWeights);
+    std::copy_n(frictionTime.deltaT.data(), TimeSteps, deltaT);
+    std::copy_n(frictionTime.slipTimes.data(), TimeSteps + 1, slipTimes);
+    for (std::size_t i = 0; i <= TimeSteps; ++i) {
+      std::copy_n(&frictionTime.slipIntegrals[i * TimeSteps], TimeSteps, slipIntegrals[i]);
+    }
+  }
 };
 
 /**
@@ -116,12 +135,23 @@ struct FrictionLawContext {
   FaultStresses<Cfg, Exec> faultStresses{};
   FaultStresses<Cfg, Exec> initialStress{};
   TractionResults<Cfg, Exec> tractionResults{};
+  /// the normal stress that the strength is computed from, that of the waves and of the stress
+  /// sources with the pressure of the pore fluid; see computeStrengthNormalStress
+  alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthNormalStress{};
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> stateVariableBuffer{};
+  /// the effective normal stress that the strength of slip weakening faults takes, before the
+  /// friction solve of a sub-step
+  alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> normalStressBuffer{};
   /// the strength of slip weakening faults: before the friction solve of a sub-step at rest, after
   /// it at the slip rate
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthBuffer{};
-  /// d(strength)/d(-sigma_eff); only used for the anisotropic normal/shear coupling
+  /// d(strength)/d(-sigma_eff); only used where the slip rate changes the effective normal stress,
+  /// i.e. for the anisotropic normal/shear coupling and the thermal pressurization
   alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> strengthSlopeBuffer{};
+  /// with FrictionTimeRule::Collocation: the slip at the start of the step, and the slip rates that
+  /// it takes at the time points of the step, as far as they are known
+  alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> initialSlip{};
+  alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> slipRates[misc::TimeSteps<Cfg>]{};
 };
 
 /// The first point of the range of `ctx`: the point of the thread on the device; on the host, where
@@ -320,6 +350,88 @@ SEISSOL_HOSTDEVICE inline void resample(FrictionLawContext<Cfg, Type>& ctx,
   } else {
     resampled[ctx.pointIndex] = resampleVariable(ctx, values[ctx.pointIndex]);
   }
+}
+
+/**
+ * Sets the normal stress from which the strength is computed (ctx.strengthNormalStress) at the
+ * points of the range: that of the waves at the point, or its fit over the face (see StrengthFit),
+ * and that of the stress sources, both with the pressure of the pore fluid. For a fit, all points
+ * of the face take part: on the device, the threads of a face meet in its shared memory.
+ */
+template <typename Cfg, common::RangeType Type>
+SEISSOL_HOSTDEVICE inline void computeStrengthNormalStress(FrictionLawContext<Cfg, Type>& ctx) {
+  constexpr std::uint32_t NumSimulations = Cfg::NumSimulations;
+  const auto fit = ctx.args->strengthFit;
+
+  if (!fit.exists()) {
+    forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+      ctx.strengthNormalStress[pointIndex] =
+          ctx.initialStress.normalStress[pointIndex] + ctx.faultStresses.normalStress[pointIndex] +
+          ctx.initialStress.fluidPressure[pointIndex] + ctx.faultStresses.fluidPressure[pointIndex];
+    });
+    return;
+  }
+
+  alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> ofWaves{};
+  forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+    ofWaves[pointIndex] =
+        ctx.faultStresses.normalStress[pointIndex] + ctx.faultStresses.fluidPressure[pointIndex];
+  });
+
+  // the fits of the simulations that the points of the range belong to
+  constexpr std::uint32_t NumFits = Type == common::RangeType::CPU ? NumSimulations : 1;
+  typename StrengthFit<Cfg>::Corners corners[NumFits]{};
+  if constexpr (Type == common::RangeType::CPU) {
+    for (std::uint32_t simulation = 0; simulation < NumSimulations; ++simulation) {
+      corners[simulation] = fit.corners(ofWaves.data(), simulation);
+    }
+  } else {
+    ctx.sharedMemory[ctx.pointIndex] = ofWaves[ctx.pointIndex];
+    deviceBarrier(ctx);
+    corners[0] = fit.corners(ctx.sharedMemory, ctx.pointIndex % NumSimulations);
+    deviceBarrier(ctx);
+  }
+
+  forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+    ctx.strengthNormalStress[pointIndex] =
+        ctx.initialStress.normalStress[pointIndex] + ctx.initialStress.fluidPressure[pointIndex] +
+        fit.evaluate(corners[pointIndex % NumFits], pointIndex / NumSimulations);
+  });
+}
+
+/**
+ * Evaluates the stresses at the points of the range of `ctx` if the fault did not slip: those that
+ * the waves bring at the time point `timeIndex` of the step (ctx.faultStresses), those of the
+ * stress sources at the time `time` (ctx.initialStress), and the normal stress from which the
+ * strength is computed (see computeStrengthNormalStress).
+ */
+template <typename Cfg, common::RangeType Type>
+SEISSOL_HOSTDEVICE inline void
+    evaluateStresses(FrictionLawContext<Cfg, Type>& ctx, std::uint32_t timeIndex, Real<Cfg> time) {
+  const auto etaPDamp = ctx.data->drParameters.etaDampEnd > ctx.fullUpdateTime
+                            ? ctx.data->drParameters.etaDamp
+                            : static_cast<Real<Cfg>>(1.0);
+  common::precomputeStressFromQInterpolated<Cfg, Type>(ctx.faultStresses,
+                                                       ctx.data->impAndEta[ctx.ltsFace],
+                                                       ctx.data->impedanceMatrices[ctx.ltsFace],
+                                                       ctx.data->qInterpolatedPlus[ctx.ltsFace],
+                                                       ctx.data->qInterpolatedMinus[ctx.ltsFace],
+                                                       etaPDamp,
+                                                       timeIndex,
+                                                       firstPoint(ctx));
+
+  const auto sourceCount = ctx.data->drParameters.sourceCount;
+  common::computeInitialStress<Cfg, Type>(
+      ctx.initialStress,
+      &ctx.data->stressSourceInFaultCS[ctx.ltsFace * sourceCount],
+      &ctx.data->stressSourcePressure[ctx.ltsFace * sourceCount],
+      &ctx.data->stressSourceOnset[ctx.ltsFace * sourceCount],
+      &ctx.data->stressSourceRiseTime[ctx.ltsFace * sourceCount],
+      sourceCount,
+      time,
+      firstPoint(ctx));
+
+  computeStrengthNormalStress(ctx);
 }
 
 } // namespace seissol::dr::friction_law

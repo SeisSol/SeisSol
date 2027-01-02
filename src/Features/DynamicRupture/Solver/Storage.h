@@ -24,6 +24,8 @@
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/CommonDatastructures.h"
 
+#include <cstdint>
+
 namespace seissol {
 
 inline auto allocationModeDR() {
@@ -64,6 +66,8 @@ struct DynamicRupture {
   using PointReals = Real<Cfg>[dr::misc::NumPaddedPoints<Cfg>];
   template <typename Cfg>
   using PointFlags = bool[dr::misc::NumPaddedPoints<Cfg>];
+  template <typename Cfg>
+  using PointCounts = std::uint32_t[dr::misc::NumPaddedPoints<Cfg>];
   template <typename Cfg>
   using PointStresses = Real<Cfg>[6][dr::misc::NumPaddedPoints<Cfg>];
   template <typename Cfg>
@@ -195,7 +199,7 @@ struct LTSLinearSlipWeakening : public DynamicRupture {
 };
 
 /// The variables of linear slip weakening with a regularized strength, for faults between two
-/// materials (see dr::friction_law::BiMaterialFault).
+/// materials (see dr::friction_law::PrakashClifton).
 struct LTSLinearSlipWeakeningBimaterial : public LTSLinearSlipWeakening {
   /// the strength that acts (Pa), per point; it follows that of the law with a delay
   struct RegularizedStrength : public initializer::VariantVariable<PointReals> {};
@@ -226,10 +230,12 @@ struct LTSRateAndState : public DynamicRupture {
   struct RsMuW : public initializer::VariantVariable<PointReals> {};
   /// the parameter b of the law, which scales the effect of the state variable, per point
   struct RsB : public initializer::VariantVariable<PointReals> {};
-  /// whether the Newton iterations for the slip rate have all converged so far, per point
-  struct ConvergenceInner : public initializer::VariantVariable<PointFlags> {};
-  /// whether the iterations of slip rate and state variable have all converged so far, per point
-  struct ConvergenceOuter : public initializer::VariantVariable<PointFlags> {};
+  /// in how many sub-steps so far the Newton iteration for the slip rate has stopped at its limit
+  /// without converging, per point
+  struct UnconvergedSlipRates : public initializer::VariantVariable<PointCounts> {};
+  /// the same for the iteration of the slip rate and what depends on it: the state variable, the
+  /// pressure and the direction of the slip
+  struct UnconvergedStates : public initializer::VariantVariable<PointCounts> {};
 
   explicit LTSRateAndState(const initializer::parameters::DRParameters* parameters)
       : DynamicRupture(parameters) {}
@@ -252,9 +258,9 @@ struct LTSRateAndStateFastVelocityWeakening : public LTSRateAndState {
   void addTo(Storage& storage) override;
 };
 
-/// The variables that thermal pressurization adds to those of a rate-and-state friction law: a
-/// descriptor derives from both, and calls the functions of both. The shear zone is the thin layer
-/// at the fault that the friction heats, which raises the pressure of the fluid in its pores.
+/// The variables that thermal pressurization adds to those of a friction law (see LTSWithTerm). The
+/// shear zone is the thin layer at the fault that the friction heats, which raises the pressure of
+/// the fluid in its pores.
 struct LTSThermalPressurization {
   public:
   LTSThermalPressurization() = default;
@@ -287,32 +293,65 @@ struct LTSThermalPressurization {
                                    DynamicRupture::Storage& storage) const;
 };
 
-/// The variables of the aging law, the slip law, and severe velocity weakening with thermal
-/// pressurization.
-struct LTSRateAndStateThermalPressurization : public LTSRateAndState,
-                                              public LTSThermalPressurization {
-  explicit LTSRateAndStateThermalPressurization(
-      const initializer::parameters::DRParameters* parameters)
-      : LTSRateAndState(parameters), LTSThermalPressurization(parameters) {}
+/// The parameters of the nonlinear radiation damping per point (see
+/// dr::friction_law::nrd::Damping). It has no state, and thus nothing for the checkpoint.
+struct LTSNonlinearDamping {
+  public:
+  explicit LTSNonlinearDamping(const initializer::parameters::DRParameters* /*parameters*/) {}
 
-  void addTo(Storage& storage) override;
+  template <typename Cfg>
+  using PointReals = DynamicRupture::PointReals<Cfg>;
 
-  void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
-                                   Storage& storage) const override;
+  /// C_r of the damping (Pa), `nrd_stress` in the file of the fault
+  struct DampingStress : public initializer::VariantVariable<PointReals> {};
+  /// V_0 of the damping (m/s), `nrd_slipRate` in the file of the fault
+  struct DampingSlipRate : public initializer::VariantVariable<PointReals> {};
+
+  static void addTo(DynamicRupture::Storage& storage);
+
+  static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& /*manager*/,
+                                          DynamicRupture::Storage& /*storage*/) {}
 };
 
-/// The variables of fast velocity weakening with thermal pressurization.
-struct LTSRateAndStateThermalPressurizationFastVelocityWeakening
-    : public LTSRateAndStateFastVelocityWeakening,
-      public LTSThermalPressurization {
-  explicit LTSRateAndStateThermalPressurizationFastVelocityWeakening(
-      const initializer::parameters::DRParameters* parameters)
-      : LTSRateAndStateFastVelocityWeakening(parameters), LTSThermalPressurization(parameters) {}
+/// The variable that the regularization after Prakash and Clifton adds to those of a law of rate
+/// and state (see dr::friction_law::RegularizedNormalStress).
+struct LTSRegularizedNormalStress {
+  public:
+  explicit LTSRegularizedNormalStress(const initializer::parameters::DRParameters* /*parameters*/) {
+  }
 
-  void addTo(Storage& storage) override;
+  template <typename Cfg>
+  using PointReals = DynamicRupture::PointReals<Cfg>;
+
+  /// the normal stress that the strength takes (Pa), per point, not positive; it follows the
+  /// effective normal stress of the fault with a delay
+  struct NormalStress : public initializer::VariantVariable<PointReals> {};
+
+  static void addTo(DynamicRupture::Storage& storage);
+
+  static void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
+                                          DynamicRupture::Storage& storage);
+};
+
+/**
+ * The storage `LawT` of a friction law together with the variables of a term `TermT` that adds to
+ * the law (e.g. LTSThermalPressurization). A law with several terms nests them.
+ */
+template <typename LawT, typename TermT>
+struct LTSWithTerm : public LawT, public TermT {
+  explicit LTSWithTerm(const initializer::parameters::DRParameters* parameters)
+      : LawT(parameters), TermT(parameters) {}
+
+  void addTo(DynamicRupture::Storage& storage) override {
+    LawT::addTo(storage);
+    TermT::addTo(storage);
+  }
 
   void registerCheckpointVariables(io::instance::checkpoint::CheckpointManager& manager,
-                                   Storage& storage) const override;
+                                   DynamicRupture::Storage& storage) const override {
+    LawT::registerCheckpointVariables(manager, storage);
+    TermT::registerCheckpointVariables(manager, storage);
+  }
 };
 
 /// The variables of the imposed slip rates: how far the fault slips, and from when on. The source

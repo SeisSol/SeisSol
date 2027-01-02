@@ -33,6 +33,7 @@ class ImposedSlipRates {
 
   // the slip rate of a sub-step is the one prescribed at the end of its interval
   static constexpr bool SlipRateAtIntervalEnds = true;
+  static constexpr bool CollocatesInTime = false;
 
   static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
                                              DynamicRupture::Layer& layerData,

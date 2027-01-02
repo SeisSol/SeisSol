@@ -8,38 +8,32 @@
 #ifndef SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RATEANDSTATE_H_
 #define SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RATEANDSTATE_H_
 
-#include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Output/ReceiverBasedOutput.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
 namespace seissol::dr::output {
-/**
-  The output of the rate-and-state friction laws, for `Derived`, which may record more (CRTP).
- */
-template <typename Derived>
-class RateAndStateImpl : public ReceiverOutputImpl<Derived> {
-  private:
-  // only the CRTP subclass `Derived` constructs this base
-  RateAndStateImpl() = default;
-  friend Derived;
-
+/// The output of the rate-and-state friction laws. With the regularization after Prakash and
+/// Clifton, the strength takes the regularized normal stress, which the friction law keeps: it
+/// holds what the slip rate changed of the normal stress so far, and does not follow it at once.
+/// Hence, the slope of the strength by the normal stress is zero then.
+class RateAndState : public ReceiverOutputImpl<RateAndState> {
   public:
   template <typename Cfg>
-  using LocalInfo = ReceiverOutputImpl<Derived>::template LocalInfo<Cfg>;
-
-  template <typename Cfg>
   double computeLocalStrength(LocalInfo<Cfg>& local) {
-    return -1.0 * local.frictionCoefficient * std::min(local.effectiveNormalStress(), 0.0);
+    const double normalStress =
+        isRegularized() ? stateAt<LTSRegularizedNormalStress::NormalStress>(local, local.gpIndex)
+                        : local.effectiveNormalStress();
+    return -1.0 * local.frictionCoefficient * std::min(normalStress, 0.0);
   }
 
   template <typename Cfg>
   double computeLocalStrengthSlope(LocalInfo<Cfg>& local) {
-    return local.effectiveNormalStress() < 0 ? local.frictionCoefficient : 0.0;
+    return !isRegularized() && local.effectiveNormalStress() < 0 ? local.frictionCoefficient : 0.0;
   }
 
   template <typename Cfg>
   double computeStateVariable(LocalInfo<Cfg>& local) {
-    return this->template stateAt<LTSRateAndState::StateVariable>(local, local.gpIndex);
+    return stateAt<LTSRateAndState::StateVariable>(local, local.gpIndex);
   }
 
   /// The tractions as the strength leaves them, and the slip rate as the friction law has found it.
@@ -47,59 +41,28 @@ class RateAndStateImpl : public ReceiverOutputImpl<Derived> {
   /// in single precision, up to 1e-5 m/s on a fault that creeps at 1e-12 m/s.
   template <typename Cfg>
   void updateLocalTractions(LocalInfo<Cfg>& local, double strength, double strengthSlope) {
-    ReceiverOutputImpl<Derived>::updateLocalTractions(local, strength, strengthSlope);
-    local.slipRateTangent1 =
-        this->template stateAt<DynamicRupture::SlipRate1>(local, local.gpIndex);
-    local.slipRateTangent2 =
-        this->template stateAt<DynamicRupture::SlipRate2>(local, local.gpIndex);
-  }
-
-  template <typename Cfg>
-  void handleNonConvergence(LocalInfo<Cfg>& local) {
-    const auto* inner = this->template getCellData<LTSRateAndState::ConvergenceInner>(local);
-    const auto* outer = this->template getCellData<LTSRateAndState::ConvergenceOuter>(local);
-    std::vector<std::size_t> failuresInner;
-    std::vector<std::size_t> failuresOuter;
-    for (std::size_t i = 0; i < misc::NumBoundaryGaussPoints<Cfg>; ++i) {
-      const auto index = i * Cfg::NumSimulations + local.fusedIndex;
-      if (!inner[index]) {
-        failuresInner.push_back(i);
-      }
-      if (!outer[index]) {
-        failuresOuter.push_back(i);
-      }
-    }
-
-    if (!(failuresInner.empty() && failuresOuter.empty())) {
-      const auto& point = local.state->receivers[local.index].global;
-      auto& printWarning = *local.printWarning;
-      if (!printWarning) {
-        logWarning(true)
-            << "A rate and state cell failed to converge at the given settings; at the cell around"
-            << point << "at simulation time" << local.time
-            << "s. PointIDs of failure (inner, outer loop failures):" << failuresInner
-            << failuresOuter;
-        printWarning = true;
-      }
-    }
+    ReceiverOutputImpl::updateLocalTractions(local, strength, strengthSlope);
+    local.slipRateTangent1 = stateAt<DynamicRupture::SlipRate1>(local, local.gpIndex);
+    local.slipRateTangent2 = stateAt<DynamicRupture::SlipRate2>(local, local.gpIndex);
   }
 
   [[nodiscard]] std::vector<std::size_t> getOutputVariables() const override {
-    auto baseVector = ReceiverOutput::getOutputVariables();
-    baseVector.push_back(this->drStorage_->template info<LTSRateAndState::StateVariable>().index);
-    baseVector.push_back(
-        this->drStorage_->template info<LTSRateAndState::ConvergenceInner>().index);
-    baseVector.push_back(
-        this->drStorage_->template info<LTSRateAndState::ConvergenceOuter>().index);
+    auto baseVector = ReceiverOutputImpl::getOutputVariables();
+    baseVector.push_back(drStorage_->info<LTSRateAndState::StateVariable>().index);
     // for the slip rate (see updateLocalTractions)
-    baseVector.push_back(this->drStorage_->template info<DynamicRupture::SlipRate1>().index);
-    baseVector.push_back(this->drStorage_->template info<DynamicRupture::SlipRate2>().index);
+    baseVector.push_back(drStorage_->info<DynamicRupture::SlipRate1>().index);
+    baseVector.push_back(drStorage_->info<DynamicRupture::SlipRate2>().index);
+    if (isRegularized()) {
+      baseVector.push_back(drStorage_->info<LTSRegularizedNormalStress::NormalStress>().index);
+    }
     return baseVector;
   }
-};
 
-/// The output of the rate-and-state friction laws without thermal pressurization.
-class RateAndState : public RateAndStateImpl<RateAndState> {};
+  private:
+  [[nodiscard]] bool isRegularized() const {
+    return drStorage_->has<LTSRegularizedNormalStress::NormalStress>();
+  }
+};
 } // namespace seissol::dr::output
 
 #endif // SEISSOL_SRC_FEATURES_DYNAMICRUPTURE_OUTPUT_RATEANDSTATE_H_

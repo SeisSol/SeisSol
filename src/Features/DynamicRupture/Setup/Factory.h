@@ -44,6 +44,14 @@ struct FrictionLawSolver {
   seissol::dr::friction_law::FrictionSolverFactory frictionLawDevice;
 };
 
+/// What the factory of a friction law works with: the parameters of the run, and the mesh and the
+/// loader that opens the fault parameter files, if the run has these.
+struct FactoryInput {
+  std::shared_ptr<seissol::initializer::parameters::DRParameters> drParameters;
+  std::optional<initializer::FaultMesh> faultMesh;
+  data::ModelLoader models;
+};
+
 /**
  * The parts of the friction law of a run (see DynamicRuptureTuple). Its solver and its initializer
  * need only the parameters of the run; only the initializer of a factory with the mesh and the
@@ -51,31 +59,19 @@ struct FrictionLawSolver {
  */
 class AbstractFactory {
   protected:
-  std::shared_ptr<seissol::initializer::parameters::DRParameters> drParameters_;
-  std::optional<initializer::FaultMesh> faultMesh_;
-  data::ModelLoader models_;
+  FactoryInput input_;
 
   /// The initializer `T`: with the mesh and the fault files if the factory has them.
   template <typename T>
   [[nodiscard]] std::unique_ptr<initializer::BaseDRInitializer> makeInitializer() const {
-    if (faultMesh_.has_value()) {
-      return std::make_unique<T>(drParameters_, *faultMesh_, models_);
+    if (input_.faultMesh.has_value()) {
+      return std::make_unique<T>(input_.drParameters, *input_.faultMesh, input_.models);
     }
-    return std::make_unique<T>(drParameters_);
+    return std::make_unique<T>(input_.drParameters);
   }
 
   public:
-  /// `models` opens the fault parameter files.
-  AbstractFactory(std::shared_ptr<seissol::initializer::parameters::DRParameters> drParameters,
-                  const initializer::FaultMesh& faultMesh,
-                  data::ModelLoader models)
-      : drParameters_(std::move(drParameters)), faultMesh_(faultMesh),
-        models_(std::move(models)) {};
-
-  /// without the mesh and the fault files
-  explicit AbstractFactory(
-      std::shared_ptr<seissol::initializer::parameters::DRParameters> drParameters)
-      : drParameters_(std::move(drParameters)) {};
+  explicit AbstractFactory(FactoryInput input) : input_(std::move(input)) {};
 
   virtual ~AbstractFactory() = default;
 

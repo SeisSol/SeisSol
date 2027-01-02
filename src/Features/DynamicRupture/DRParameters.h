@@ -28,6 +28,29 @@ enum class SlipRateOutputType : int {
   TractionsAndFailure = 1,
 };
 
+/// What a friction law does with the increments of its state variable before it adds them. Only
+/// linear slip weakening (FL 2, 16) and fast velocity weakening (FL 103) resample them.
+enum class StateResampling : int {
+  /// adds them as they are, each point for itself
+  None = 0,
+  /// projects them onto the polynomials of the face
+  Full = 1,
+};
+
+/// How a friction law integrates the slip rate over a time step, whose friction it solves at a few
+/// time points, those of a Gauss quadrature. All laws have the first rule, and only linear slip
+/// weakening (FL 2, 16, 1058) without thermal pressurization has the second one, too.
+enum class FrictionTimeRule : int {
+  /// The slip rate of a time point holds from the time point before to it (for the last one, to the
+  /// end of the step), and the strength at a time point takes the slip that the points before
+  /// leave.
+  /// Of first order in the distance of the points.
+  Box = 0,
+  /// The slip rate is the polynomial through its values at the time points, and the strength at a
+  /// time point takes the slip there. Of the order of the scheme.
+  Collocation = 1,
+};
+
 /// The parameters of the faults of a run, as readDRParameters() takes them from the parameter file,
 /// most from its section `dynamicrupture`; in SI units. The initial pressure is that of thermal
 /// pressurization, negative like a compression. The friction solvers take what they need from
@@ -35,6 +58,10 @@ enum class SlipRateOutputType : int {
 struct DRParameters {
   bool isDynamicRuptureEnabled{true};
   bool isThermalPressureOn{false};
+  bool isNonlinearDampingOn{false};
+  /// the regularization after Prakash and Clifton (see dr::friction_law::prakash_clifton), with
+  /// vStar and prakashLength
+  bool isPrakashCliftonOn{false};
   bool isFrictionEnergyRequired{false};
   bool isCheckAbortCriteraEnabled{false};
   bool energiesFromAcrossFaultVelocities{false};
@@ -42,8 +69,18 @@ struct DRParameters {
   SlipRateOutputType slipRateOutputType{SlipRateOutputType::TractionsAndFailure};
   seissol::dr::misc::FrictionLawType frictionLawType{seissol::dr::misc::FrictionLawType::NoFault};
   double healingThreshold{-1.0};
+  /// where the strength takes the normal stress of the waves from, and the exponent of the further
+  /// weight that the points have if it is a fit over the face
+  seissol::dr::misc::StrengthNormalStress strengthNormalStress{
+      seissol::dr::misc::StrengthNormalStress::Point};
+  std::uint32_t strengthNormalStressWeightExponent{0};
   std::array<double, seissol::dr::MaxNucleations> t0{};
   std::array<double, seissol::dr::MaxNucleations> s0{};
+  StateResampling stateResampling{StateResampling::Full};
+  FrictionTimeRule frictionTimeRule{FrictionTimeRule::Box};
+  /// with FrictionTimeRule::Collocation: how often a step runs over its time points, at least once;
+  /// what this leaves of the error falls with one order more in the length of the step each time
+  std::uint32_t frictionTimeSweeps{2};
   double tpProxyExponent{1.0 / 3.0};
   double rsF0{0.0};
   double rsB{0.0};
@@ -56,8 +93,14 @@ struct DRParameters {
   double undrainedTPResponse{0.0};
   double initialTemperature{0.0};
   double initialPressure{0.0};
-  double vStar{0.0}; // Prakash-Clifton regularization parameter
+  /// The slip rate (m/s) and the slip (m) of the regularization after Prakash and Clifton: the
+  /// strength forgets the past over the slip prakashLength, or at rest within the time
+  /// prakashLength / vStar.
+  double vStar{0.0};
   double prakashLength{0.0};
+  /// the exponent of the nonlinear radiation damping (see dr::friction_law::nrd::Damping); not to
+  /// be confused with etaDamp, which scales the impedance of the fault in the normal direction
+  double dampingExponent{1.0};
   // the fault file of every simulation of the run; those without one of their own take the first
   std::vector<std::optional<std::string>> faultFileNames;
   Eigen::Vector3d referencePoint{Eigen::Vector3d::Zero()};

@@ -82,13 +82,16 @@ int runMain(int argc, char* argv[]) {
                      "cells that stay within the yield surface (elastic), or cells that yield in "
                      "every step (yield)",
                      false);
-  args.addOption("friction-law",
-                 'l',
-                 "The friction law of the faces of dynamic rupture, by its number in the "
-                 "parameter file, with tp after it for thermal pressurization (one of 0, 3, 4, 6, "
-                 "7, 16, 33, 34, 35, 103, 1058; 3tp, 4tp, 7tp, 103tp; default: 0, no friction)",
-                 utils::Args::Required,
-                 false);
+  args.addOption(
+      "friction-law",
+      'l',
+      "The friction law of the faces of dynamic rupture, by its number in the "
+      "parameter file (one of 0, 3, 4, 6, 7, 16, 33, 34, 35, 103, 1058; default: 0, no "
+      "friction), with tp after it for thermal pressurization (3, 4, 6, 7, 16, 103), and "
+      "then pc for the regularization after Prakash and Clifton (3, 4, 7, 16, 103, 1058; "
+      "6 has it), e.g. 103tppc",
+      utils::Args::Required,
+      false);
   args.addOption("config",
                  'c',
                  "The configuration to run the kernels in, by its name (default: the one the "

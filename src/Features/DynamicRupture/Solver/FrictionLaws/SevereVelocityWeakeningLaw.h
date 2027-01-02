@@ -16,6 +16,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/RateAndState.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
@@ -32,11 +33,16 @@ namespace seissol::dr::friction_law {
  * In the steady state, \f$ \mu = f_0 + (a - b) \frac{V}{V + V_0} \f$, which comes to
  * \f$ f_0 + a - b \f$ at high slip rates. The time \f$ L / V_0 \f$ tunes between weakening with the
  * slip and weakening with the slip rate. The parameters a, b, and L are not equivalent to those of
- * AgingLaw and SlipLaw. `TPMethod` is the thermal pressurization (NoTP, ThermalPressurization).
+ * AgingLaw and SlipLaw. `TPMethod` is the thermal pressurization (NoTP, ThermalPressurization), and
+ * `NormalStressT` how the strength follows the normal stress (ImmediateNormalStress,
+ * RegularizedNormalStress).
  */
-template <typename Cfg, typename TPMethod>
+template <typename Cfg, typename TPMethod, typename NormalStressT = ImmediateNormalStress<Cfg>>
 class SevereVelocityWeakeningLaw
-    : public RateAndState<Cfg, SevereVelocityWeakeningLaw<Cfg, TPMethod>, TPMethod> {
+    : public RateAndState<Cfg,
+                          SevereVelocityWeakeningLaw<Cfg, TPMethod, NormalStressT>,
+                          TPMethod,
+                          NormalStressT> {
   public:
   using real = Real<Cfg>;
   using Parameters = RateAndStateParameters<Cfg>;

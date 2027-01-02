@@ -46,6 +46,28 @@ enum class FrictionLawType : uint32_t {
   RateAndStateAgingNucleation = 101,
 };
 
+/**
+ * Which normal stress of the waves (with the pressure that they give the pore fluid) the strength
+ * of the fault is computed from (parameter `strengthnormalstress`). The one of the stress sources
+ * is always that at the point.
+ *
+ * The cells on the two sides of a face of the fault differ in general. Their polynomials then
+ * represent the near field of a slip that varies differently, and the normal stress on the face
+ * changes with the slip, as it does not in the continuum. This part varies within the faces and
+ * from one to the next. A strength that is proportional to the normal stress at the point feeds it
+ * back into the slip: above a friction coefficient that depends on the shape of the cells, a
+ * pattern on the scale of the faces grows with the slip, and lowers the mean strength. A polynomial
+ * of a low degree over the face holds little of it (see friction_law::StrengthFit).
+ */
+enum class StrengthNormalStress : std::uint8_t {
+  /// the one at the quadrature point
+  Point,
+  /// its average over the face
+  Average,
+  /// the linear function that fits it best over the face
+  Linear
+};
+
 // TODO: this can be moved to yateto headers
 template <typename Tensor, int Dim>
 constexpr uint32_t dimSize() noexcept {
@@ -313,6 +335,8 @@ struct FrictionLawParameters {
   // Prakash-Clifton regularization parameter
   RealT vStar{0.0};
   RealT prakashLength{0.0};
+  /// the exponent of the nonlinear radiation damping; see nrd::Damping
+  RealT dampingExponent{1.0};
   RealT terminatorSlipRateThreshold{0.0};
   RealT etaDamp{1.0};
   RealT etaDampEnd{std::numeric_limits<RealT>::infinity()};
@@ -328,6 +352,16 @@ struct FrictionLawParameters {
   bool isFrictionEnergyRequired{false};
   bool isCheckAbortCriteraEnabled{false};
   bool energiesFromAcrossFaultVelocities{false};
+  /// where the strength takes the normal stress of the waves from, and the exponent of the further
+  /// weight of the points if it is a fit; see friction_law::StrengthFit
+  misc::StrengthNormalStress strengthNormalStress{misc::StrengthNormalStress::Point};
+  std::uint32_t strengthNormalStressWeightExponent{0};
+  /// project the increments of the state variable onto the polynomials of the face; see
+  /// StateResampling
+  bool resampleState{true};
+  /// how often a law with the collocation rule runs over the time points of a step; see
+  /// FrictionTimeRule
+  std::uint32_t timeSweeps{2};
 
   FrictionLawParameters() = default;
   explicit FrictionLawParameters(const seissol::initializer::parameters::DRParameters& parameters);

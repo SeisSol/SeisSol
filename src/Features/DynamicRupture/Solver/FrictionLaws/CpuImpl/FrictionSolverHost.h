@@ -26,7 +26,6 @@
 #include "GeneratedCode/init.h"
 #include "WavePropagation/Physics/Datastructures.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <utils/logger.h>
 
@@ -77,11 +76,11 @@ class FrictionSolverHost : public FrictionSolverImpl<Cfg> {
       args.data = &data_;
       args.spaceWeights = this->spaceWeights_;
       args.resampleMatrix = resampleMatrix_;
+      args.strengthFit = this->strengthFit_;
       args.tpGridPoints = tpGridPoints_.data().data();
       args.tpInverseFourierCoefficients = tpInverseFourierCoefficients_.data().data();
       args.heatSource = tpHeatSource_.data().data();
-      std::copy_n(timeWeights, misc::TimeSteps<Cfg>, args.timeWeights);
-      std::copy_n(frictionTime.deltaT.data(), misc::TimeSteps<Cfg>, args.deltaT);
+      args.setTimePoints(frictionTime, timeWeights);
       args.fullUpdateTime = fullUpdateTime;
 
       // loop over all dynamic rupture faces, in this LTS layer

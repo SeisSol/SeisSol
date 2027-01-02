@@ -20,18 +20,20 @@ namespace seissol::dr::friction_law::gpu {
 
 /// The rate-and-state law with fast velocity weakening (see friction_law::FastVelocityWeakeningLaw)
 /// on the device.
-template <typename Cfg, typename TPMethod>
+template <typename Cfg, typename TPMethod, typename NormalStressT>
 class FastVelocityWeakeningLaw final
-    : public BaseFrictionSolver<Cfg, FastVelocityWeakeningLaw<Cfg, TPMethod>>,
-      public friction_law::FastVelocityWeakeningLaw<Cfg, TPMethod> {
+    : public BaseFrictionSolver<Cfg, FastVelocityWeakeningLaw<Cfg, TPMethod, NormalStressT>>,
+      public friction_law::FastVelocityWeakeningLaw<Cfg, TPMethod, NormalStressT> {
   public:
   explicit FastVelocityWeakeningLaw(const FrictionLawParameters<Real<Cfg>>& drParameters)
-      : BaseFrictionSolver<Cfg, FastVelocityWeakeningLaw<Cfg, TPMethod>>(drParameters) {}
+      : BaseFrictionSolver<Cfg, FastVelocityWeakeningLaw<Cfg, TPMethod, NormalStressT>>(
+            drParameters) {}
 
   static void copySpecificStorageDataToLocal(FrictionLawData<Cfg>* data,
                                              DynamicRupture::Layer& layerData) {
-    friction_law::FastVelocityWeakeningLaw<Cfg, TPMethod>::copySpecificStorageDataToLocal(
-        data, layerData, seissol::initializer::AllocationPlace::Device);
+    friction_law::FastVelocityWeakeningLaw<Cfg, TPMethod, NormalStressT>::
+        copySpecificStorageDataToLocal(
+            data, layerData, seissol::initializer::AllocationPlace::Device);
   }
 };
 

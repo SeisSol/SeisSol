@@ -14,8 +14,10 @@
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshTools.h"
 #include "Core/Numerical/BasisFunction.h"
+#include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Output/DataTypes.h"
 #include "Features/DynamicRupture/Output/Geometry.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/StrengthFit.h"
 #include "GeneratedCode/init.h"
 #include "GeneratedCode/tensor.h"
 #include "Geometry.h"
@@ -25,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <tuple>
@@ -284,6 +287,41 @@ PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoord
   return basisFunctions;
 }
 
+template <typename Cfg>
+std::vector<PlusMinusBasisFunctions>
+    getStrengthFitFunctions(misc::StrengthNormalStress choice,
+                            std::uint32_t weightExponent,
+                            std::size_t side,
+                            const geometry::CellTransform& plusTransform,
+                            const geometry::CellTransform& minusTransform) {
+  constexpr std::size_t NumCorners = friction_law::StrengthFit<Cfg>::NumCorners;
+  const auto fit = friction_law::strengthFit<Cfg>(choice, weightExponent);
+  if (!fit.exists()) {
+    return {};
+  }
+
+  static const auto Rule = generateTriangleQuadrature<Cfg>();
+  const geometry::ReferenceFaceMap faceMap(side);
+  const std::vector<double> zero(basis_function::basisFunctionsForOrder(Cfg::ConvergenceOrder));
+  std::vector<PlusMinusBasisFunctions> atCorners(
+      NumCorners, PlusMinusBasisFunctions{.plusSide = zero, .minusSide = zero});
+  for (std::size_t point = 0; point < TriangleQuadratureData<Cfg>::Size; ++point) {
+    const auto position =
+        plusTransform.refToSpace(faceMap.faceToCell(geometry::ReferenceFaceMap::FaceVectorT(
+            Rule.points[2 * point], Rule.points[2 * point + 1])));
+    const auto atPoint = getPlusMinusBasisFunctions<Cfg>(
+        {position(0), position(1), position(2)}, plusTransform, minusTransform);
+    for (std::size_t corner = 0; corner < NumCorners; ++corner) {
+      const double weight = fit.matrix[point * NumCorners + corner];
+      for (std::size_t i = 0; i < zero.size(); ++i) {
+        atCorners[corner].plusSide[i] += weight * atPoint.plusSide[i];
+        atCorners[corner].minusSide[i] += weight * atPoint.minusSide[i];
+      }
+    }
+  }
+  return atCorners;
+}
+
 double computeTriangleArea(ExtTriangle& triangle) {
   const auto p0 = Eigen::Vector3d(triangle.point(0).data());
   const auto p1 = Eigen::Vector3d(triangle.point(1).data());
@@ -322,6 +360,12 @@ std::size_t globalFaceIdOfCell(const Receivers& receivers,
                                                 const geometry::CellTransform& transform);         \
   template PlusMinusBasisFunctions getPlusMinusBasisFunctions<Cfg>(                                \
       const CoordinateT& pointCoords,                                                              \
+      const geometry::CellTransform& plusTransform,                                                \
+      const geometry::CellTransform& minusTransform);                                              \
+  template std::vector<PlusMinusBasisFunctions> getStrengthFitFunctions<Cfg>(                      \
+      misc::StrengthNormalStress choice,                                                           \
+      std::uint32_t weightExponent,                                                                \
+      std::size_t side,                                                                            \
       const geometry::CellTransform& plusTransform,                                                \
       const geometry::CellTransform& minusTransform);
 SEISSOL_FOR_EACH_CONFIG(SEISSOL_INSTANTIATE)

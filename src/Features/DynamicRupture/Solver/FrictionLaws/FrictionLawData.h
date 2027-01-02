@@ -15,6 +15,8 @@
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 
+#include <cstdint>
+
 namespace seissol::dr::friction_law {
 
 /**
@@ -69,6 +71,10 @@ struct FrictionLawData {
   const real (*__restrict forcedRuptureTime)[misc::NumPaddedPoints<Cfg>]{};
   real (*__restrict regularizedStrength)[misc::NumPaddedPoints<Cfg>]{};
 
+  // nonlinear radiation damping
+  const real (*__restrict dampingStress)[misc::NumPaddedPoints<Cfg>]{};
+  const real (*__restrict dampingSlipRate)[misc::NumPaddedPoints<Cfg>]{};
+
   // R+S
   const real (*__restrict a)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict sl0)[misc::NumPaddedPoints<Cfg>]{};
@@ -76,8 +82,10 @@ struct FrictionLawData {
   const real (*__restrict f0)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict muW)[misc::NumPaddedPoints<Cfg>]{};
   const real (*__restrict b)[misc::NumPaddedPoints<Cfg>]{};
-  bool (*__restrict convergenceInner)[misc::NumPaddedPoints<Cfg>]{};
-  bool (*__restrict convergenceOuter)[misc::NumPaddedPoints<Cfg>]{};
+  std::uint32_t (*__restrict unconvergedSlipRates)[misc::NumPaddedPoints<Cfg>]{};
+  std::uint32_t (*__restrict unconvergedStates)[misc::NumPaddedPoints<Cfg>]{};
+  /// only with RegularizedNormalStress
+  real (*__restrict regularizedNormalStress)[misc::NumPaddedPoints<Cfg>]{};
 
   // R+S FVW
   const real (*__restrict srW)[misc::NumPaddedPoints<Cfg>]{};

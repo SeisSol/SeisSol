@@ -136,14 +136,190 @@ stresses on the main fault are:
    s_xx = s_zz = s_xz = s_yz = 0.0 Pa
 
 
+.. _state-resampling:
+
 Projecting the state variable increment
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 A sudden decrease of slip rate to very small values, as for example occurring at a rupture front about to be arrested, may cause numerical issues and pollute the solution - in the worst case even leading to re-activation of rupture.
 Such numerical issues are easy to diagnose in the fault output visualization: a checkerboard pattern with unphysical values for the slip rate and slip in the affected region will be visible.
-This is a sign of mesh resolution (h-refinement) being locally not sufficient.
+This is a sign of mesh resolution (h-refinement) being locally not sufficient (see :ref:`cohesive-zone`).
 SeisSol mitigates such artifacts by projecting the state variable (e.g. cumulative slip for linear slip weakening) increment on the 2D fault interface basis function after evaluation of the friction law.
 This implementation lowers the required h-refinement across the fault in comparison to earlier implementations (cf. Pelties et al. , JGR 2012; GMD 2014)
+
+Of the friction laws, linear slip-weakening (:code:`FL=16`) and strong velocity weakening (:code:`FL=103`) project the increment; the others add it at each point of the fault as it is.
+:code:`StateResampling` in the :code:`DynamicRupture` namelist decides on the projection for these two:
+
+* :code:`StateResampling = 'full'` (the default) projects the increment.
+* :code:`StateResampling = 'none'` adds it as it is.
+
+The projection smooths the increment over a whole face.
+Where only some points of a face slip, as in a face that the edge of a barrier cuts, the points at rest get a share of the slip of the others, between a fifth (order 3) and a seventh (order 6) of it, and weaken without having slipped.
+With the Rusanov flux next to the fault (:code:`numfluxnearfault = 'rusanov'`), a rupture that stops at such an edge may then go on creeping there, much more than with :code:`'none'`.
+In a mesh whose faces follow the edge, no face is cut like that.
+On the other hand, :code:`'none'` leaves the numerical issues above unmitigated: the slip gets less accurate where the stress or the strength jumps from one face to the next.
+
+
+.. _strength-normal-stress:
+
+The normal stress of the strength (strengthNormalStress)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The strength of the fault is proportional to the effective normal stress.
+By default, SeisSol takes the one at each quadrature point of a face.
+In an unstructured mesh, an error of the discretization gets back into the slip that way.
+The cells on the two sides of a face are no mirror images of each other there, and their polynomials represent the near field of a slip that varies along the fault differently.
+The slip then changes the normal stress on the face even where it does not in the continuum, as on a planar fault in a homogeneous medium.
+This change varies within the faces and from one to the next.
+
+Above a critical friction coefficient, a pattern on the scale of the faces grows out of this loop with the slip.
+It shows up as spikes or as a checkerboard in the final slip, and it lowers the mean strength, so that a crack-like rupture keeps sliding.
+The critical friction coefficient depends on the shape of the cells at the fault and hardly on their size: a finer mesh does not cure the pattern.
+A mesh whose cells mirror each other at the fault has none.
+
+The parameter :code:`strengthNormalStress` in the :code:`DynamicRupture` namelist chooses which normal stress of the waves the strength is computed from:
+
+* :code:`'point'` (the default): the one at the quadrature point.
+* :code:`'average'`: its average over the face.
+* :code:`'linear'`: the linear function over the face that fits it best, by least squares.
+
+The pore pressure of the waves in a :ref:`poroelastic medium<faults-in-porous-media>` is a part of it.
+Everything else stays at the point: the initial stress, the nucleation, the pressure of :ref:`thermal pressurization<thermal-pressurization>`, the state of the friction law, the traction that the cells on both sides get, and the normal stress in the fault output.
+The choice applies to every friction law with a strength, that is, to all but the imposed slip rates, with which SeisSol refuses it.
+Anisotropic materials always take the normal stress at the point, since theirs follows the slip rate.
+
+:code:`strengthNormalStressWeightExponent` (0, 1 or 2; 0 by default) gives the points a further weight in the fit, which is one at the centre of the face, zero on its edges, and the narrower the larger the exponent is.
+
+A linear fit can lie outside the range of the values at the points: its own range can be up to 2.3 times as wide with the exponent 0, and up to 3.0 and 3.6 times with the exponents 1 and 2.
+Where the waves change the normal stress strongly within a face, it can thus take the strength of a point away while the normal stress is compressive at all points.
+The strength is zero then, as in tension.
+
+Which one to take depends on the mesh, and on whether the normal stress really changes:
+
+* If the cells mirror each other at the fault, keep :code:`'point'`.
+  There is no pattern then, and no other choice keeps the order of the scheme.
+* On other meshes, take :code:`'linear'` for crack-like ruptures, as with linear slip weakening, or if the pattern shows up.
+  It holds the pattern back and still follows a normal stress that changes within a face.
+  The exponent 2 holds the pattern back better, which matters for high friction coefficients; the exponent 0 follows the normal stress better.
+* :code:`'average'` holds the pattern back the most, but it errs the most where the normal stress really changes.
+  The front of a rupture between two materials arrives late with it, by a part of the time that it takes to cross a face.
+
+The errors at order 4:
+
+.. list-table::
+   :header-rows: 1
+
+   * -
+     - :code:`'point'`
+     - :code:`'average'`
+     - :code:`'linear'`
+     - :code:`'linear'`, exponent 2
+   * - Final slip in TPV5 (dynamic friction coefficient 0.525)
+     - 12 %
+     - 0.1 %
+     - 0.5 %
+     - 0.4 %
+   * - The same with twice the friction and half the normal stress
+     - 52 %
+     - 0.2 %
+     - 2.8 %
+     - 0.9 %
+   * - Rupture front between two materials (TPV6)
+     - 4 ms
+     - 25 ms
+     - 6 ms
+     - 4 ms
+   * - Slip rate in a smooth wave that changes the normal stress
+     - 0.006 %
+     - 9 %
+     - 0.3 %
+     - 2 %
+   * - The order at which this error falls with the size of the faces
+     - 4
+     - 2
+     - 3
+     - 2
+
+TPV5 ran on an unstructured mesh with faces of 600 m, and TPV6 on one of 300 m whose cells mirror each other at the fault.
+The smooth wave has eight faces to a wavelength.
+The slip is compared with a run with a tenth of the friction and ten times the normal stress, in which the pattern hardly counts, the front with order 6, and the wave with its exact solution.
+
+The shape of the cells at the fault helps every choice.
+The pattern starts most easily at an edge between two faces of the fault where only two cells meet on one side, each of them with a face on the fault.
+With at least three cells on each side of every such edge, it needs far higher friction coefficients.
+
+
+.. _prakash-clifton:
+
+The delay of the strength (prakashClifton)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+By default, the strength of the fault follows the normal stress at once.
+In experiments whose normal stress changes abruptly (Prakash and Clifton, 1993; Prakash, 1998), the shear traction of a sliding interface does not jump along; it goes over to its new value while the interface slips.
+Between two different materials, this also decides whether the problem is well posed: the slip changes the normal stress there, and with a strength that follows at once, disturbances can grow the faster the shorter they are, so that every finer mesh gives another rupture (Cochard and Rice, 2000).
+
+:code:`prakashClifton = 1` in the :code:`DynamicRupture` namelist lets the strength follow with a delay, in the simplified form of Cochard and Rice (2000).
+A regularized quantity :math:`\tilde{q}` relaxes towards the value :math:`q` that the friction law has without it,
+
+.. math::
+
+  \frac{\partial \tilde{q}}{\partial t} = -\frac{|V| + v^*}{L} \left( \tilde{q} - q \right),
+
+while the fault slips by about :math:`L`, or at rest within the time :math:`L / v^*`.
+The length :math:`L` and the slip rate :math:`v^*` are parameters of the same namelist:
+
+.. code-block:: Fortran
+
+  &DynamicRupture
+  prakashClifton = 1                   ! The strength follows with a delay 0: inactive; 1: active
+  pc_prakashLength = 0.1               ! L [m]; needed if it is active
+  pc_vstar = 0.1                       ! v* [m/s]; needed if it is active
+
+What gets regularized depends on the friction law:
+
+* With linear slip weakening (:code:`FL=16`) and the proxy of thermal pressurization (:code:`FL=1058`), it is the whole strength, so that the weakening with the slip reaches it with the same delay.
+  It starts from the static strength under the initial stress.
+  :code:`FL=6` is a short form of :code:`FL=16` with :code:`prakashClifton = 1`.
+* With the rate-and-state laws (:code:`FL=3`, :code:`4`, :code:`7` and :code:`103`), it is the effective normal stress.
+  The friction coefficient acts on the regularized normal stress, and itself takes the slip rate and the state variable at once.
+  The regularized normal stress starts from the effective normal stress under the initial stress.
+
+The regularization follows every change of the effective normal stress: the one that the waves bring, also as an :ref:`average or a fit over the face<strength-normal-stress>`, a nucleation, the pore pressure of :ref:`thermal pressurization<thermal-pressurization>` or of a :ref:`poroelastic medium<faults-in-porous-media>`, and the part that the slip changes in an anisotropic medium.
+The time :math:`L / v^*` therefore has to be short compared with all that is to load the fault while it is at rest.
+Where a nucleation takes a part of the compression away, for example, the fault breaks only after its strength has followed.
+With :math:`v^* = 0`, the strength of a fault at rest stays as it is.
+With :math:`L = 0`, it follows at once, as without the regularization.
+
+In single precision, the rounding swallows the last steps of the relaxation: the regularized quantity stays off by up to :math:`6 \cdot 10^{-8} \, L / ((|V| + v^*) \, \delta t)` of its value, where :math:`\delta t` is the time between two time points of the friction law.
+For a fault at rest with :math:`L / v^* = 1\,\mathrm{s}` and :math:`\delta t = 10^{-4}\,\mathrm{s}`, that is 0.06 per cent.
+
+With :code:`prakashClifton = 1`, linear slip weakening does not :ref:`resample<state-resampling>` the slip rate, and it needs :code:`frictionTimeRule = 'box'` (see :ref:`friction-time-rule`).
+The imposed slip rates have no strength; SeisSol refuses the regularization with them.
+
+
+.. _friction-time-rule:
+
+The slip within a time step (linear slip weakening)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In every time step, SeisSol solves the friction law at a few time points, as many as the order of the scheme.
+Between them, the slip rates found there add up to the slip, on which the strength depends.
+:code:`frictionTimeRule` in the :code:`DynamicRupture` namelist decides how:
+
+* With :code:`frictionTimeRule = 'box'` (the default), the slip rate of a time point holds over the time since the time point before, and the strength at a time point is the one that the slip up to the time point before leaves.
+  The strength lags behind the slip, so that the rupture runs a little late.
+  This error falls with the first order in the length of the time step, whatever the order of the scheme is.
+* With :code:`frictionTimeRule = 'collocation'`, the slip rate of a time step is the polynomial in time through its values at the time points, and the strength at a time point takes the slip there.
+  Where the solution is smooth and resolved by the mesh, the error then falls with the order of the scheme.
+  As the slip at a time point depends on the slip rates at all of them, the friction solve runs over the time points :code:`frictionTimeSweeps` times (2 by default, at least 1), first with the slip rate at the end of the time step before.
+  Each of these sweeps raises the order in time by one; two of them leave far less than the other errors of the scheme.
+
+In TPV5 with edges of 600 m, the rupture front comes later with :code:`'box'` than with :code:`'collocation'`, on average by 18 ms in order 3, 9 ms in order 4 and 4 ms in order 6.
+In orders 3 and 4, that is a tenth and a fifth of the whole delay on this mesh; most of the rest is the resolution in space.
+The friction solve takes about 1.1 to 1.8 times as long with two sweeps; whole runs of TPV5 took at most 2 % longer.
+
+The strength has to depend on the slip alone for that: :code:`'collocation'` works with linear slip weakening (:code:`FL=16`) and with the proxy of thermal pressurization (:code:`FL=1058`), but neither with :ref:`thermal pressurization<thermal-pressurization>` itself nor with a :ref:`delayed strength<prakash-clifton>`.
+All other friction laws have the rule :code:`'box'` only.
 
 
 Visualization: SlipRateOutputType (default =1)
@@ -169,7 +345,8 @@ The fault strength is determined by
   \tau = -C - \min\left(0, \sigma_n\right) \left( \mu_s - \frac{\mu_s - \mu_d}{d_c} \min\left(S, d_c\right)\right),
 
 where :math:`S(t) = \int_0^t |V(s)| ds` is the accumulated fault slip, and the other variables are parameters of the friction, detailed below.
-In a :ref:`poroelastic medium<faults-in-porous-media>`, :math:`\sigma_n` is the effective normal stress, which the pore pressure on the fault lowers.
+With :ref:`thermal pressurization<thermal-pressurization>`, :math:`\sigma_n` is the effective normal stress, which the pore pressure on the fault lowers as the fault slips; so it is in a :ref:`poroelastic medium<faults-in-porous-media>`.
+What the waves change of :math:`\sigma_n` can be taken from the face as a whole, see :ref:`strengthNormalStress<strength-normal-stress>`, and the strength can follow it with a delay, see :ref:`prakashClifton<prakash-clifton>`.
 
 Friction parameters:
 
@@ -194,17 +371,9 @@ Friction parameters:
 Friction law :code:`16` implements linear slip-weakening with a forced rupture time.
 If you are only interested in linear slip weakening friction without forced rupture time, do not supply the parameter :code:`forced_rupture_time` in the fault `yaml` file.
 
-Friction law :code:`6` uses Prakash-Clifton regularization for bimaterial faults.
-It regularizes the fault strength, in the simplified form of Cochard and Rice (2000): the strength :math:`\tau_s` that resists slip relaxes towards the slip-weakening strength :math:`\tau` above,
+Friction law :code:`6` is friction law :code:`16` with the :ref:`regularization after Prakash and Clifton<prakash-clifton>` for bimaterial faults: the strength that resists the slip relaxes towards :math:`\tau` above.
 
-.. math::
-
-  \frac{\partial \tau_s}{\partial t} = -\frac{|V| + v^*}{L} \left( \tau_s - \tau \right),
-
-starting from the static strength under the initial stress.
-A change of the normal stress thus reaches the strength only over the time :math:`L / (|V| + v^*)`.
-Both parameters are set in the parameter file (namelist :code:`DynamicRupture`): :math:`v^*` as :code:`pc_vstar` and :math:`L` as :code:`pc_prakashLength`.
-For friction law :code:`16`, we resample the slip rate in every step to suppress spurious oscillations.
+For friction law :code:`16`, we resample the slip rate in every step to suppress spurious oscillations (unless :code:`StateResampling = 'none'`, see :ref:`state-resampling`).
 In the case of Prakash-Clifton regularization, we do not resample the slip rate.
 If the slip rate :math:`V` drops below the threshold velocity :math:`v_0`, we reset the friction parameter :math:`\mu = \mu_s`.
 Also, we reset the state variable :math:`S = 0`.
@@ -227,6 +396,7 @@ TP proxy slip-weakening friction (:code:`FL=1058`)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The TP proxy slip-weakening friction has been proposed by Herrera et al. (2024), GJI, to approximate thermal pressurization in a computationally efficient way.
+As it stands for the pressurization already, it does not go together with :ref:`thermal pressurization<thermal-pressurization>` itself, which the law :code:`16` takes.
 The fault strength is determined by
 
 .. math::
@@ -268,6 +438,16 @@ SeisSol chooses the initial state variable :math:`\psi_0` such that the fault sl
   |\tau_0| = |\sigma_{n,0}| \, f(V_{ini}, \psi_0).
 
 Here, :math:`\sigma_{n,0}` is the normal stress the friction law acts on: with thermal pressurization, the effective normal stress :math:`\sigma_n - P_f`, with the initial pore pressure :math:`P_f =` :code:`tp_iniPressure` (see :ref:`thermal pressurization<thermal-pressurization>`).
+While the fault slips, the :ref:`regularization after Prakash and Clifton<prakash-clifton>` lets the friction law act on a normal stress that follows the one on the fault with a delay.
+
+In every sub time step, SeisSol solves for the slip rate and the state variable in two nested iterations:
+the inner one finds the slip rate for a given state variable with Newton's method (at most :code:`rsMaxSlipRateUpdates` steps, 60 by default, up to the relative tolerance :code:`rsSlipRateTolerance`),
+and the outer one updates the state variable with it (at most :code:`rsStateUpdates` times, 10 by default, up to the relative tolerance :code:`rsStateTolerance`).
+Where an iteration stops at its limit without having converged, the run goes on with what it has found so far.
+SeisSol counts such solves for every point of the faults, also across restarts, and says in the log how many there are and on which face most of them lie:
+for the first time when there are any, then each time their number has at least doubled, and at the end of the run.
+If there are none, the log says at the end that ``the friction solve has converged at all points of the faults in all time steps``.
+A few unconverged solves while a rupture front passes hardly matter; many of them call for higher limits, or for a closer look at the parameters and the resolution around the place that the log names.
 
 Aging law (:code:`FL=3`)
 -------------------------
@@ -360,8 +540,11 @@ with
 
 .. math::
   \begin{aligned}
-    \mu_{ss}(V) = \mu_w + \frac{f_0 - (b-a) \ln\left( \frac{V}{V_0} \right) - \mu_W}{\left( 1 + \left[ \frac{V}{V_W}\right]^8\right)^{1/8}}
-  \end{aligned}.
+    \mu_{ss}(V) &= \mu_w + \frac{\mu_{lv}(V) - \mu_w}{\left( 1 + \left[ \frac{V}{V_w}\right]^8\right)^{1/8}}, \\
+    \mu_{lv}(V) &= \max\left(0, f_0 - (b-a) \ln\left( \frac{V}{V_0} \right)\right).
+  \end{aligned}
+
+:math:`\mu_{ss}` is the friction coefficient of a fault that slips steadily: the one of the slip law, :math:`\mu_{lv}`, far below the slip rate :math:`V_w`, and :math:`\mu_w` far above it, as if the contacts on the fault lost their strength in flashes of heat (Rice, 2006).
 
 
 Note that from the merge of pull request `#306 <https://github.com/SeisSol/SeisSol/pull/306>`__ of March 17th, 2021 to the merge of pull request `#752 <https://github.com/SeisSol/SeisSol/pull/752>`__ of December 22nd, 2022, the state variable was enforced positive in this friction law.
@@ -378,7 +561,7 @@ As deformation occurs within the fault gauge, frictional heating increases the t
 The pore fluids then pressurize, which weakens the fault.
 The evolution of the pore fluid pressure and temperature is governed by the diffusion of heat and fluid.
 TP can be activated using ``thermalPress`` in the ``DynamicRupture`` namelist.
-TP can be enabled with all rate-and-state friction laws (FL=3, 4, 7 and 103); with any other friction law, SeisSol stops with an error.
+TP can be enabled with all rate-and-state friction laws (FL=3, 4, 7 and 103) and with linear slip weakening (FL=16 and 6); with any other friction law, SeisSol stops with an error.
 The TP parameters for which no spatial dependence has been implemented are defined directly in the ``DynamicRupture`` namelist:
 
 .. code-block:: Fortran
@@ -404,6 +587,11 @@ SeisSol keeps the pore pressure in the sign convention of the stresses, where co
 A pore pressure of 80 MPa is thus :code:`tp_iniPressure = -80.0e6`, and :math:`P_f` decreases as the shear heating pressurizes the fluid.
 The friction acts on the effective normal stress :math:`\sigma_n - P_f`, where :math:`\sigma_n` is the total normal stress.
 The normal stress of the initial stress yaml file is the total one, which is why the initial pore pressure has to be added to it there.
+
+What heats the shear zone is the strength of the fault times the slip rate.
+The strength of linear slip weakening contains the cohesion, which heats as the friction does, but which the pore pressure does not lower.
+The traction of the :ref:`nonlinear radiation damping<nonlinear-radiation-damping>` does not heat: it stands for what yields off the fault.
+With the :ref:`regularization after Prakash and Clifton<prakash-clifton>`, a change of the pore pressure reaches the strength like one of the normal stress, that is, over the time :math:`L / (|V| + v^*)`.
 
 TP generates 2 additional on-fault outputs: Pore pressure and temperature (see fault output).
 
@@ -431,6 +619,45 @@ The stress or traction is the total one:
 
 Thermal pressurization adds the pore pressure of its shear zone, so that the friction acts on :math:`\sigma_n + p - P_f`.
 An initial pore pressure is therefore to be given once, as ``p`` or as ``tp_iniPressure``, and note that their signs differ.
+
+.. _nonlinear-radiation-damping:
+
+Nonlinear radiation damping
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In an elastic medium, a rupture can reach slip rates, and ground motion, higher than those inferred from observations.
+Yielding off the fault dissipates energy and lowers both, but it needs the parameters and the initial stress of the whole volume.
+The nonlinear radiation damping of Barall and Harris (2023), `The Seismic Record <https://doi.org/10.1785/0320230001>`__, emulates this on the fault alone: a shear traction that grows with the slip rate :math:`V` resists the slip in addition to the strength of the friction law,
+
+.. math::
+
+  \tau_\mathrm{damp}(V) = C_r \left( \left( 1 + \left( \frac{V}{V_0} \right)^n \right)^{1/n} - 1 \right).
+
+It is small for slip rates below :math:`V_0`, and approaches the line :math:`C_r (V / V_0 - 1)` above; the larger the exponent :math:`n \geq 1`, the sharper the transition.
+
+The damping can be enabled with the linear slip-weakening laws (:code:`FL=16`, :code:`6` and :code:`1058`); with any other friction law, SeisSol stops with an error.
+It is activated in the ``DynamicRupture`` namelist, together with the exponent:
+
+.. code-block:: Fortran
+
+  &DynamicRupture
+  nonlinearRadiationDamping = 1        ! Nonlinear radiation damping 0: inactive; 1: active
+  nrd_exponent = 16                    ! Exponent n; needed if the damping is active
+
+:math:`C_r` and :math:`V_0` may vary along the fault, and have to be specified in the dynamic rupture yaml file.
+Where :math:`C_r` is zero, there is no damping.
+
+.. code-block:: YAML
+
+  !ConstantMap
+  map:
+    nrd_stress: 8.0e6     # C_r [Pa]
+    nrd_slipRate: 2.0     # V_0 [m/s]
+
+The damping leaves the friction coefficient as it is.
+The shear tractions of the fault output are those on the fault, that is, where it slips, the strength and the damping together; the frictional work of the energy output includes what the damping dissipates.
+The damping is not to be confused with ``etadamp``, which scales the normal stress that the waves bring to the fault.
+
 
 Nucleation
 ~~~~~~~~~~~~~~~~~~~~~~

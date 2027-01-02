@@ -10,12 +10,14 @@
 
 #include "Core/Common/Constants.h"
 #include "Core/Common/Executor.h"
+#include "Core/Common/Marker.h"
 #include "Core/Common/MaterialType.h"
 #include "Core/Common/MultipleSimulations.h"
 #include "Core/Common/Real.h"
 #include "Core/Memory/Typedefs.h"
 #include "Core/Numerical/GaussianNucleationFunction.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Physics/FaultStrength.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/tensor.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -1038,16 +1040,19 @@ SEISSOL_HOSTDEVICE inline std::pair<Real<Cfg>, Real<Cfg>>
 }
 
 /**
- * Slip rate magnitude and slip direction of a strength that is affine in the fault-normal traction.
+ * Slip rate magnitude and slip direction, and what comes with them.
  */
 template <typename Cfg>
 struct SlipRateSolution {
   Real<Cfg> slipRate{};
   Real<Cfg> direction1{};
   Real<Cfg> direction2{};
-  /// the trial traction along the converged slip direction; equals strength + etaEff * slipRate
+  /// the trial traction along the converged slip direction; where the fault slips, the strength,
+  /// the traction eta V of the radiated waves and that of the damping, if there is one, add up to
+  /// it
   Real<Cfg> projectedTraction{};
-  /// the divisor the slip rate was obtained with, eta + slope * (eta n)_n
+  /// the radiation damping along the slip, together with the strengthening by the normal traction:
+  /// eta + slope * (eta n)_n
   Real<Cfg> etaEff{};
   /// the strength at the slip rate
   Real<Cfg> strength{};
@@ -1056,32 +1061,35 @@ struct SlipRateSolution {
 /**
  * Solves
  *
- *   tau0 = (S I + V eta_ss) n ,   S = strength + strengthSlope * V * (eta n)_n ,   |n| = 1
+ *   tau0 = ((S(V) + D(V)) I + V eta_ss) n ,   |n| = 1
  *
- * for the slip rate V and the slip direction n. With an anisotropic impedance the slip is not
- * parallel to the trial traction, and the strength follows the fault-normal traction, which in turn
- * follows the slip rate. Sweeping n -> V -> n twice resolves both: the strength being affine in the
- * normal traction keeps the closed form for V exact, so only the direction has to be iterated, and
- * the first sweep alone reproduces the isotropic formula.
+ * for the slip rate V and the slip direction n, where S is the strength `strength` of the fault
+ * (FaultStrength or PressurizedStrength) and D the traction of the nonlinear radiation damping
+ * `damping` (nrd::Damping, or nrd::NoDamping for none). With an anisotropic impedance the slip is
+ * not parallel to the trial traction, and the strength follows the fault-normal traction, which in
+ * turn follows the slip rate. Sweeping n -> V -> n twice resolves both: the scalar equation for V
+ * that is left for a given direction is solved to rounding, in closed form without damping, so only
+ * the direction has to be iterated, and the first sweep alone reproduces the isotropic formula.
  *
  * Every projection is a no-op for an isotropic impedance, where n is the direction of tau0 and the
- * result reduces to V = (|tau0| - strength) / eta.
+ * result without damping and pressurization reduces to V = (|tau0| - S) / eta.
  *
- * The solution goes out through a reference, not as the return value: NVHPC (24.9 and 26.9 alike)
- * does not inline this function into the `omp simd` loop of the CPU friction law, and in such a
- * loop, it compiles a call that returns a struct with default member initializers in memory as if
- * the call never wrote the struct -- it drops the call, and what the loop computes from the struct
- * comes out as zero or NaN.
+ * The solution goes out through a reference, not as the return value: where NVHPC (24.9 and 26.9
+ * alike) does not inline this function into the `omp simd` loop of the CPU friction law, it
+ * compiles a call that returns a struct with default member initializers in memory as if the call
+ * never wrote the struct -- it drops the call, and what the loop computes from the struct comes out
+ * as zero or NaN.
  */
-template <typename Cfg>
-SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAndEta,
-                                             const ImpedanceMatrices<Cfg>& impedanceMatrices,
-                                             Real<Cfg> traction1,
-                                             Real<Cfg> traction2,
-                                             Real<Cfg> tractionMagnitude,
-                                             Real<Cfg> strength,
-                                             Real<Cfg> strengthSlope,
-                                             SlipRateSolution<Cfg>& solution) {
+template <typename Cfg, typename StrengthT, typename DampingT>
+SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE void
+    solveSlipRate(const ImpedancesAndEta<Cfg>& impAndEta,
+                  const ImpedanceMatrices<Cfg>& impedanceMatrices,
+                  Real<Cfg> traction1,
+                  Real<Cfg> traction2,
+                  Real<Cfg> tractionMagnitude,
+                  const StrengthT& strength,
+                  const DampingT& damping,
+                  SlipRateSolution<Cfg>& solution) {
   const Real<Cfg> invAbsolute = misc::inverseMagnitude(tractionMagnitude);
   // Only an anisotropic material changes them below, which the check does not see in the others.
   // NOLINTBEGIN(misc-const-correctness)
@@ -1095,16 +1103,15 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
   Real<Cfg> slipRate{};
   Real<Cfg> etaEff{};
 
-  // the slip rate along (n1, n2): S(V) = S0 + slope * (eta * n)_n * V is exact, so the closed form
-  // survives
+  // the slip rate along (n1, n2)
   const auto solveAlongDirection = [&] {
-    etaEff = eta + strengthSlope * etaNormal;
+    etaEff = eta + strength.slope * etaNormal;
     // a pathologically large coupling must never flip the sign of the divisor
     if (!(etaEff > 0)) {
       etaNormal = 0;
       etaEff = eta;
     }
-    slipRate = std::max(static_cast<Real<Cfg>>(0.0), (projectedTraction - strength) / etaEff);
+    slipRate = strength.slipRate(damping, eta, etaNormal, projectedTraction);
   };
   solveAlongDirection();
 
@@ -1112,6 +1119,7 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
   // of the identity, so the first one is the exact closed form for every other material. (Written
   // as a loop, the sweeps would keep GCC from vectorizing the loop over the points around them.)
   if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+    // the strength and the traction of the damping, which act along the slip alike
     const Real<Cfg> localStrength = projectedTraction - slipRate * eta;
     const auto [d1, d2] = updateSlipDirection(impAndEta,
                                               impedanceMatrices,
@@ -1128,8 +1136,7 @@ SEISSOL_HOSTDEVICE inline void solveSlipRate(const ImpedancesAndEta<Cfg>& impAnd
     solveAlongDirection();
   }
 
-  solution = {
-      slipRate, n1, n2, projectedTraction, etaEff, strength + strengthSlope * etaNormal * slipRate};
+  solution = {slipRate, n1, n2, projectedTraction, etaEff, strength.at(slipRate, etaNormal)};
 }
 
 } // namespace seissol::dr::friction_law::common

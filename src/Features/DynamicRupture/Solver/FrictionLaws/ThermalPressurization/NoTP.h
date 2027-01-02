@@ -26,6 +26,8 @@ class NoTP {
   public:
   using real = Real<Cfg>;
 
+  static constexpr bool Active = false;
+
   /// without pressurization, a step has no coefficients
   template <common::RangeType Type>
   struct StepCoefficients {};

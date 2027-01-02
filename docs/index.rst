@@ -107,6 +107,7 @@ We gratefully acknowledge the funding of the German Research Foundation (as part
   :caption: Seismic Source
 
   dynamic-rupture
+  cohesive-zone
   slip-rate-on-dr
   standard-rupture-format
   point-source-older-implementation

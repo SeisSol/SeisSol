@@ -86,7 +86,7 @@ FrictionLawParameters<RealT>::FrictionLawParameters(
       undrainedTPResponse(parameters.undrainedTPResponse),
       initialTemperature(parameters.initialTemperature),
       initialPressure(parameters.initialPressure), vStar(parameters.vStar),
-      prakashLength(parameters.prakashLength),
+      prakashLength(parameters.prakashLength), dampingExponent(parameters.dampingExponent),
       terminatorSlipRateThreshold(parameters.terminatorSlipRateThreshold),
       etaDamp(parameters.etaDamp), etaDampEnd(parameters.etaDampEnd),
       forcedRuptureRiseTime(static_cast<RealT>(parameters.t0[0])),
@@ -97,7 +97,12 @@ FrictionLawParameters<RealT>::FrictionLawParameters(
       rsStateTolerance(parameters.rsStateTolerance),
       isFrictionEnergyRequired(parameters.isFrictionEnergyRequired),
       isCheckAbortCriteraEnabled(parameters.isCheckAbortCriteraEnabled),
-      energiesFromAcrossFaultVelocities(parameters.energiesFromAcrossFaultVelocities) {}
+      energiesFromAcrossFaultVelocities(parameters.energiesFromAcrossFaultVelocities),
+      strengthNormalStress(parameters.strengthNormalStress),
+      strengthNormalStressWeightExponent(parameters.strengthNormalStressWeightExponent),
+      resampleState(parameters.stateResampling ==
+                    seissol::initializer::parameters::StateResampling::Full),
+      timeSweeps(parameters.frictionTimeSweeps) {}
 
 template struct FrictionLawParameters<float>;
 template struct FrictionLawParameters<double>;

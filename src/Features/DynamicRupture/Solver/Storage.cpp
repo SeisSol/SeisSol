@@ -116,16 +116,16 @@ void LTSRateAndState::addTo(Storage& storage) {
   storage.add<RsF0>(mask, Alignment, allocationModeDR(), true);
   storage.add<RsMuW>(mask, Alignment, allocationModeDR(), true);
   storage.add<RsB>(mask, Alignment, allocationModeDR(), true);
-  storage.add<ConvergenceInner>(mask, Alignment, allocationModeDR());
-  storage.add<ConvergenceOuter>(mask, Alignment, allocationModeDR());
+  storage.add<UnconvergedSlipRates>(mask, Alignment, allocationModeDR());
+  storage.add<UnconvergedStates>(mask, Alignment, allocationModeDR());
 }
 
 void LTSRateAndState::registerCheckpointVariables(
     io::instance::checkpoint::CheckpointManager& manager, Storage& storage) const {
   DynamicRupture::registerCheckpointVariables(manager, storage);
   manager.registerData<StateVariable>("stateVariable", storage);
-  manager.registerData<ConvergenceInner>("convergenceInner", storage);
-  manager.registerData<ConvergenceOuter>("convergenceOuter", storage);
+  manager.registerData<UnconvergedSlipRates>("unconvergedSlipRates", storage);
+  manager.registerData<UnconvergedStates>("unconvergedStates", storage);
 }
 
 void LTSRateAndStateFastVelocityWeakening::addTo(Storage& storage) {
@@ -152,26 +152,20 @@ void LTSThermalPressurization::registerCheckpointVariables(
   manager.registerData<PressureSpectrum>("pressureSpectrum", storage);
 }
 
-void LTSRateAndStateThermalPressurization::addTo(Storage& storage) {
-  LTSRateAndState::addTo(storage);
-  LTSThermalPressurization::addTo(storage);
+void LTSNonlinearDamping::addTo(DynamicRupture::Storage& storage) {
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<DampingStress>(mask, Alignment, allocationModeDR(), true);
+  storage.add<DampingSlipRate>(mask, Alignment, allocationModeDR(), true);
 }
 
-void LTSRateAndStateThermalPressurization::registerCheckpointVariables(
-    io::instance::checkpoint::CheckpointManager& manager, Storage& storage) const {
-  LTSRateAndState::registerCheckpointVariables(manager, storage);
-  LTSThermalPressurization::registerCheckpointVariables(manager, storage);
+void LTSRegularizedNormalStress::addTo(DynamicRupture::Storage& storage) {
+  const auto mask = initializer::LayerMask(Ghost);
+  storage.add<NormalStress>(mask, Alignment, allocationModeDR());
 }
 
-void LTSRateAndStateThermalPressurizationFastVelocityWeakening::addTo(Storage& storage) {
-  LTSRateAndStateFastVelocityWeakening::addTo(storage);
-  LTSThermalPressurization::addTo(storage);
-}
-
-void LTSRateAndStateThermalPressurizationFastVelocityWeakening::registerCheckpointVariables(
-    io::instance::checkpoint::CheckpointManager& manager, Storage& storage) const {
-  LTSRateAndStateFastVelocityWeakening::registerCheckpointVariables(manager, storage);
-  LTSThermalPressurization::registerCheckpointVariables(manager, storage);
+void LTSRegularizedNormalStress::registerCheckpointVariables(
+    io::instance::checkpoint::CheckpointManager& manager, DynamicRupture::Storage& storage) {
+  manager.registerData<NormalStress>("regularizedNormalStress", storage);
 }
 
 void LTSImposedSlipRates::addTo(Storage& storage) {

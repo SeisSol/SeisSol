@@ -98,6 +98,8 @@ class ThermalPressurization {
   public:
   using real = Real<Cfg>;
 
+  static constexpr bool Active = true;
+
   template <common::RangeType Type>
   using StepCoefficients = FluidPressureStep<Cfg, Type>;
 

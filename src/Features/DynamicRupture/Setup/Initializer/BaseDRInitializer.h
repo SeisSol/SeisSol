@@ -52,7 +52,7 @@ class BaseDRInitializer {
 
   /// The names of the parameters that the fault file of the first simulation provides (see
   /// DRParameters::faultFileNames); those of the others have to provide the same ones.
-  std::set<std::string> faultParameterNames_;
+  seissol::initializer::FaultParameterNames faultParameterNames_;
 
   /**
    * Characterizes how the initial stress on the fault is provided.
@@ -67,8 +67,7 @@ class BaseDRInitializer {
       const FaultMesh& faultMesh,
       data::ModelLoader models)
       : faultMesh_(faultMesh), drParameters_(drParameters), models_(std::move(models)),
-        faultParameterNames_(seissol::initializer::faultProvides(
-            models_, drParameters->faultFileNames.at(0).value_or(""))) {};
+        faultParameterNames_(models_, drParameters->faultFileNames.at(0).value_or("")) {};
 
   /**
    * Without a mesh and fault files: such an initializer only derives the initial state of the
@@ -172,12 +171,11 @@ class BaseDRInitializer {
   static void logQuadratureRules(DynamicRupture::Storage& drStorage);
 
   /// Whether the fault file provides the parameter (see faultParameterNames_).
-  bool faultProvides(const std::string& parameter);
+  [[nodiscard]] bool faultProvides(const std::string& parameter) const;
 
-  /// The first one of the names `parameter` of a parameter that the fault file provides; if it
-  /// provides none, the first one (for clean error messages). The names after the first one are
-  /// deprecated, and using them gets a warning.
-  std::string faultNameAlternatives(const std::vector<std::string>& parameter);
+  /// The name under which the fault file provides a parameter with deprecated names (see
+  /// FaultParameterNames::alternatives()).
+  [[nodiscard]] std::string faultNameAlternatives(const std::vector<std::string>& parameter) const;
 
   private:
   /**

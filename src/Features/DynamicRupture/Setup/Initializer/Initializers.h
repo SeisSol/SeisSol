@@ -12,9 +12,13 @@
 
 #include "BaseDRInitializer.h"
 #include "ImposedSlipRatesInitializer.h"
+#include "InitializerWithTerm.h"
 #include "LinearSlipWeakeningInitializer.h"
 #include "NoFaultInitializer.h"
+#include "NonlinearDampingInitializer.h"
 #include "RateAndStateInitializer.h"
+#include "RegularizedNormalStressInitializer.h"
+#include "ThermalPressurizationInitializer.h"
 
 // IWYU pragma: end_exports
 

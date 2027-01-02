@@ -19,6 +19,7 @@
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "WavePropagation/Physics/Datastructures.h"
@@ -60,8 +61,9 @@ constexpr bool VectorizeSelect = true;
 /**
  * What a rate-and-state law keeps of the points of the range during a sub-step: the variables that
  * are computed initially in each sub-step and those that the fixed point of the slip rate sweeps.
+ * `NormalStressT` is how the strength follows the normal stress (see RateAndState).
  */
-template <typename Cfg, common::RangeType Type>
+template <typename Cfg, common::RangeType Type, typename NormalStressT>
 struct RateAndStateStep {
   /// the state variable at the start of the step, which the state is integrated from. Careful, the
   /// state variable must always be corrected from it and not from the current state variable!
@@ -72,10 +74,13 @@ struct RateAndStateStep {
   /// the slip rate the state variable is integrated with: the mean of the one at the start of the
   /// step and the latest iterate (Kaneko 2008, step 6)
   PointValues<Cfg, Type> localSlipRate{};
+  /// the normal stress that the strength takes, negative in compression
   PointValues<Cfg, Type> normalStress{};
-  /// the same, before the slip rate dependent part and the clamp; the Newton solve needs it to
-  /// evaluate sigma(V) itself
+  /// the effective normal stress before the slip rate dependent part and the clamp; the Newton
+  /// solve needs it to evaluate sigma(V) itself
   PointValues<Cfg, Type> normalStressStick{};
+  /// what turns the effective normal stress into the one of the strength
+  NormalStressT::template StepValues<Type> normalStressValues{};
   /// direction dependent, as the three below
   PointValues<Cfg, Type> etaInv{};
   PointValues<Cfg, Type> etaNormal{};
@@ -120,9 +125,11 @@ struct RateAndStateParameters {
  *   updateMuFolded(parameters, pointIndex, slipRate, stateVarReference, timeIncrement),
  *   getMuDetails(ctx, parameters), updateMu(parameters, pointIndex, slipRate, details),
  *   resampleStateVar(ctx).
- * The thermal pressurization `TPMethod` (NoTP, ThermalPressurization) supplies the fluid pressure.
+ * The thermal pressurization `TPMethod` (NoTP, ThermalPressurization) supplies the fluid pressure,
+ * and `NormalStressT` how the strength follows the normal stress (ImmediateNormalStress,
+ * RegularizedNormalStress).
  */
-template <typename Cfg, typename LawT, typename TPMethod>
+template <typename Cfg, typename LawT, typename TPMethod, typename NormalStressT>
 class RateAndState {
   private:
   // only the CRTP subclass `LawT` constructs this base
@@ -132,8 +139,12 @@ class RateAndState {
   public:
   using real = Real<Cfg>;
 
+  template <common::RangeType Type>
+  using Step = RateAndStateStep<Cfg, Type, NormalStressT>;
+
   // the slip rate of a sub-step is the one the friction solve finds at its time point
   static constexpr bool SlipRateAtIntervalEnds = false;
+  static constexpr bool CollocatesInTime = false;
 
   /// Whether the buffer of a step holds the change of the state variable since the start of the
   /// step, to be added to it once at the end, instead of the state variable itself. The changes
@@ -152,10 +163,11 @@ class RateAndState {
     data->f0 = layerData.var<LTSRateAndState::RsF0>(Cfg(), place);
     data->muW = layerData.var<LTSRateAndState::RsMuW>(Cfg(), place);
     data->b = layerData.var<LTSRateAndState::RsB>(Cfg(), place);
-    data->convergenceInner = layerData.var<LTSRateAndState::ConvergenceInner>(Cfg(), place);
-    data->convergenceOuter = layerData.var<LTSRateAndState::ConvergenceOuter>(Cfg(), place);
+    data->unconvergedSlipRates = layerData.var<LTSRateAndState::UnconvergedSlipRates>(Cfg(), place);
+    data->unconvergedStates = layerData.var<LTSRateAndState::UnconvergedStates>(Cfg(), place);
     LawT::copyLawStorageToLocal(data, layerData, place);
     TPMethod::copyStorageToLocal(data, layerData, place);
+    NormalStressT::copyStorageToLocal(data, layerData, place);
   }
 
   template <common::RangeType Type>
@@ -178,13 +190,13 @@ class RateAndState {
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void updateFrictionAndSlip(FrictionLawContext<Cfg, Type>& ctx,
                                                        std::uint32_t timeIndex) {
-    alignas(pointAlignment<Cfg, Type>()) RateAndStateStep<Cfg, Type> step{};
+    alignas(pointAlignment<Cfg, Type>()) Step<Type> step{};
     // the pressurization of this step of this face
     alignas(pointAlignment<Cfg, Type>()) typename TPMethod::template StepCoefficients<Type>
         tpStep{};
 
     // compute initial slip rate and reference values
-    calcInitialVariables(ctx, step);
+    calcInitialVariables(ctx, step, timeIndex);
     // compute slip rates by solving non-linear system of equations
     updateStateVariableIterative(ctx, step, tpStep, timeIndex);
 
@@ -199,6 +211,7 @@ class RateAndState {
     // compute final slip rates and traction from average of the iterative solution and initial
     // guess
     calcSlipRateAndTraction(ctx, step, timeIndex);
+    NormalStressT::store(ctx, step.normalStress);
   }
 
   //! the friction coefficient, whose falling to the weakened one is the dynamic stress time
@@ -245,7 +258,8 @@ class RateAndState {
    */
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void calcInitialVariables(FrictionLawContext<Cfg, Type>& ctx,
-                                                      RateAndStateStep<Cfg, Type>& step) {
+                                                      Step<Type>& step,
+                                                      std::uint32_t timeIndex) {
     const auto ltsFace = ctx.ltsFace;
     FaceValue<Type, ImpedancesAndEta<Cfg>> impAndEta = ctx.data->impAndEta[ltsFace];
     FaceValue<Type, ImpedanceMatrices<Cfg>> impedanceMatrices =
@@ -285,6 +299,7 @@ class RateAndState {
       step.localSlipRate[pointIndex] = slipRateMagnitude;
     });
 
+    NormalStressT::prepare(ctx, timeIndex, step.localSlipRate, step.normalStressValues);
     // after the loop: updateNormalStress reads the slip rate magnitude, which is only set above
     updateNormalStress(ctx, step);
   }
@@ -302,7 +317,7 @@ class RateAndState {
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void updateDirectionAndProjections(
       [[maybe_unused]] FrictionLawContext<Cfg, Type>& ctx,
-      [[maybe_unused]] RateAndStateStep<Cfg, Type>& step,
+      [[maybe_unused]] Step<Type>& step,
       [[maybe_unused]] const PointArray<std::int32_t, Cfg, Type>* frozen = nullptr) {
     if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
       const auto ltsFace = ctx.ltsFace;
@@ -310,8 +325,6 @@ class RateAndState {
       FaceValue<Type, ImpedanceMatrices<Cfg>> impedanceMatrices =
           ctx.data->impedanceMatrices[ltsFace];
       forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-        // without a branch, see updateStateVariableIterative
-        const bool keep = frozen != nullptr && (*frozen)[pointIndex] != 0;
         const real totalTraction1 =
             ctx.initialStress.traction1[pointIndex] + ctx.faultStresses.traction1[pointIndex];
         const real totalTraction2 =
@@ -334,6 +347,14 @@ class RateAndState {
                                                                            totalTraction1,
                                                                            totalTraction2,
                                                                            trialMagnitude);
+        // A direction that changes by no more than its rounding error has been found. Otherwise,
+        // the sweeps can go back and forth between two neighboring directions forever, and take
+        // the slip rate along by more than the tolerance of its fixed point.
+        constexpr real Rounding = 4 * std::numeric_limits<real>::epsilon();
+        const bool found = std::abs(updated1 - step.slipDirection1[pointIndex]) <= Rounding &&
+                           std::abs(updated2 - step.slipDirection2[pointIndex]) <= Rounding;
+        // without a branch, see updateStateVariableIterative
+        const bool keep = found || (frozen != nullptr && (*frozen)[pointIndex] != 0);
         // a direction that stays leaves all that follows from it as it is
         const real n1 = keep ? step.slipDirection1[pointIndex] : updated1;
         const real n2 = keep ? step.slipDirection2[pointIndex] : updated2;
@@ -353,7 +374,7 @@ class RateAndState {
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void
       updateStateVariableIterative(FrictionLawContext<Cfg, Type>& ctx,
-                                   RateAndStateStep<Cfg, Type>& step,
+                                   Step<Type>& step,
                                    TPMethod::template StepCoefficients<Type>& tpStep,
                                    std::uint32_t timeIndex) {
     static_assert(LawT::FoldsStateVariable || !LawT::BuffersStateChange,
@@ -365,6 +386,8 @@ class RateAndState {
     // the other points of its face (host) or warp (device) iterate on, so that its result does not
     // depend on the points it is evaluated with. int not bool: keeps ICX SIMD happy
     PointArray<std::int32_t, Cfg, Type> convergedOuter{};
+    // whether the last Newton iteration of a point has converged
+    PointArray<std::int32_t, Cfg, Type> convergedInner{};
 
     // use:
     // - (inner loop) Newton-Raphson to find the fixed point slip rate with a _fixed_ state and
@@ -407,7 +430,8 @@ class RateAndState {
       updateDirectionAndProjections(ctx, step, &convergedOuter);
 
       // solve for new slip rate
-      invertSlipRateIterative(ctx, step, tpStep, timeIncrement, testSlipRate, convergedOuter);
+      invertSlipRateIterative(
+          ctx, step, tpStep, timeIncrement, testSlipRate, convergedOuter, convergedInner);
 
       // Relative, like the criterion of the inner solve: the slip rates this loop walks
       // through span twenty decades, and a fixed step in m/s is a different demand at every
@@ -449,15 +473,32 @@ class RateAndState {
       deviceBarrier(ctx);
     }
 
-    // update (outer) (non-)convergence
+    countUnconverged(ctx, convergedInner, ctx.data->unconvergedSlipRates[ltsFace]);
+    countUnconverged(ctx, convergedOuter, ctx.data->unconvergedStates[ltsFace]);
+  }
+
+  /// Adds one to the counts of the points of the range that `converged` does not mark.
+  template <common::RangeType Type>
+  SEISSOL_HOSTDEVICE static void
+      countUnconverged(FrictionLawContext<Cfg, Type>& ctx,
+                       const PointArray<std::int32_t, Cfg, Type>& converged,
+                       std::uint32_t* __restrict counts) {
+    if constexpr (Type == common::RangeType::CPU) {
+      // mostly, the counts of the face need not be touched
+      if (allPoints(ctx, converged)) {
+        return;
+      }
+    }
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      ctx.data->convergenceOuter[ltsFace][pointIndex] &= (convergedOuter[pointIndex] != 0);
+      if (converged[pointIndex] == 0) {
+        ++counts[pointIndex];
+      }
     });
   }
 
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void calcSlipRateAndTraction(FrictionLawContext<Cfg, Type>& ctx,
-                                                         const RateAndStateStep<Cfg, Type>& step,
+                                                         const Step<Type>& step,
                                                          std::uint32_t timeIndex) {
     const auto ltsFace = ctx.ltsFace;
     const real deltaT = ctx.args->deltaT[timeIndex];
@@ -576,15 +617,18 @@ class RateAndState {
    * reachable in finite precision: xacc is clamped to a few ulp, and an iterate whose residual has
    * sunk into the rounding noise of its own evaluation counts as converged, because no further step
    * can be told from noise.
+   * At the points that `frozen` does not mark, sets `slipRateTest` to the slip rate and
+   * `convergedInner` to whether the iteration has converged.
    */
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void
       invertSlipRateIterative(FrictionLawContext<Cfg, Type>& ctx,
-                              const RateAndStateStep<Cfg, Type>& step,
+                              const Step<Type>& step,
                               const TPMethod::template StepCoefficients<Type>& tpStep,
                               real timeIncrement,
                               PointValues<Cfg, Type>& slipRateTest,
-                              const PointArray<std::int32_t, Cfg, Type>& frozen) {
+                              const PointArray<std::int32_t, Cfg, Type>& frozen,
+                              PointArray<std::int32_t, Cfg, Type>& convergedInner) {
     const auto ltsFace = ctx.ltsFace;
     const typename LawT::Parameters parameters(ctx);
 
@@ -625,14 +669,15 @@ class RateAndState {
       const real lo = rs::almostZero<real>();
       const real hi =
           std::max(lo, step.absoluteShearTraction[pointIndex] * step.etaInv[pointIndex]);
-      // A point that carries no normal stress at the free-slip limit has its root exactly there:
+      // A point whose strength takes no normal stress at the free-slip limit has its root there:
       // |sigma| vanishes, g is the line Theta * invEta - V, and g(hi) = 0. That is worth taking
       // directly, because it is the one root rtsafe cannot approach: a root on the bracket
       // boundary leaves the Newton step the same size as the previous one, so the guard falls
       // back to bisection on every iteration and the solve spends its whole budget halving.
-      const bool openAtLimit =
-          stickAt(step, TPMethod::fluidPressureOffset(tpStep, pointIndex), hi, pointIndex) >=
-          static_cast<real>(0.0);
+      const bool openAtLimit = NormalStressT::isOpen(
+          step.normalStressValues,
+          pointIndex,
+          stickAt(step, TPMethod::fluidPressureOffset(tpStep, pointIndex), hi, pointIndex));
       xLow[pointIndex] = lo;
       xHigh[pointIndex] = hi;
       const real previousSlipRate = ctx.data->slipRateMagnitude[ltsFace][pointIndex];
@@ -760,8 +805,6 @@ class RateAndState {
     }
 
     // publish mu consistent with the accepted slip rate
-    // in case of non-convergence, flag the offending lanes -- but now
-    // keyed on the x-criterion, consistent with the termination test above
     forEachPoint<rs_detail::VectorizeStrict>(ctx, [&](std::uint32_t pointIndex) {
       if constexpr (Type == common::RangeType::GPU) {
         // on the host, the points of a face are evaluated together, whether frozen or not
@@ -782,11 +825,9 @@ class RateAndState {
       const real previousMu = ctx.data->mu[ltsFace][pointIndex];
       ctx.data->mu[ltsFace][pointIndex] = frozen[pointIndex] != 0 ? previousMu : mu;
     });
-    // on its own: the stores of single bytes keep a loop from being vectorized
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
-      if (frozen[pointIndex] == 0) {
-        ctx.data->convergenceInner[ltsFace][pointIndex] &= (converged[pointIndex] != 0);
-      }
+      convergedInner[pointIndex] =
+          frozen[pointIndex] != 0 ? convergedInner[pointIndex] : converged[pointIndex];
     });
   }
 
@@ -812,24 +853,25 @@ class RateAndState {
    *
    * The slip rate is taken from slipRateMagnitude, i.e. from the previous time step or, after the
    * solve, from this one, and so is the pressure of the pore fluid. normalStressStick keeps the
-   * part that does not depend on them, so that the Newton solve can follow sigma(V) itself.
+   * part that does not depend on them, so that the Newton solve can follow sigma(V) itself. The
+   * strength takes the normal stress that `NormalStressT` makes of it.
    */
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void updateNormalStress(FrictionLawContext<Cfg, Type>& ctx,
-                                                    RateAndStateStep<Cfg, Type>& step) {
+                                                    Step<Type>& step) {
     const auto ltsFace = ctx.ltsFace;
     // Todo(SW): consider poroelastic materials together with thermal pressurization
     forEachPoint(ctx, [&](std::uint32_t pointIndex) {
       // the stick keeps what does not follow this step's shear heating; the pressurization
       // enters where sigma is formed, so that the solve can resolve it instead of lagging it
-      const real stick =
-          ctx.faultStresses.normalStress[pointIndex] + ctx.initialStress.normalStress[pointIndex] +
-          ctx.faultStresses.fluidPressure[pointIndex] + ctx.initialStress.fluidPressure[pointIndex];
+      const real stick = ctx.strengthNormalStress[pointIndex];
+      const real normalStress = std::min(static_cast<real>(0.0),
+                                         stick - TPMethod::getFluidPressure(ctx, pointIndex) -
+                                             ctx.data->slipRateMagnitude[ltsFace][pointIndex] *
+                                                 step.etaNormal[pointIndex]);
       step.normalStressStick[pointIndex] = stick;
-      step.normalStress[pointIndex] = std::min(
-          static_cast<real>(0.0),
-          stick - TPMethod::getFluidPressure(ctx, pointIndex) -
-              ctx.data->slipRateMagnitude[ltsFace][pointIndex] * step.etaNormal[pointIndex]);
+      step.normalStress[pointIndex] =
+          NormalStressT::at(step.normalStressValues, pointIndex, normalStress);
     });
   }
 
@@ -838,7 +880,7 @@ class RateAndState {
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static real
       shearHeating(const FrictionLawContext<Cfg, Type>& ctx,
-                   const RateAndStateStep<Cfg, Type>& step,
+                   const Step<Type>& step,
                    const TPMethod::template StepCoefficients<Type>& tpStep,
                    std::uint32_t pointIndex) {
     const real slipRate = ctx.data->slipRateMagnitude[ctx.ltsFace][pointIndex];
@@ -846,16 +888,18 @@ class RateAndState {
     return -mu * normalStressAt(step, tpStep, pointIndex, slipRate, mu) * slipRate;
   }
 
-  /// The effective normal stress at the slip rate `slipRate` with the friction coefficient `mu`,
-  /// with the pressure of the shear heating of this step.
+  /// The normal stress that the strength takes at the slip rate `slipRate` with the friction
+  /// coefficient `mu`, with the pressure of the shear heating of this step.
   template <common::RangeType Type, typename S>
   SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
-      normalStressAt(const RateAndStateStep<Cfg, Type>& step,
+      normalStressAt(const Step<Type>& step,
                      const TPMethod::template StepCoefficients<Type>& tpStep,
                      std::uint32_t pointIndex,
                      S slipRate,
                      S mu) {
-    return rs::effectiveNormalStress(
+    return NormalStressT::at(
+        step.normalStressValues,
+        pointIndex,
         stickAt(step, TPMethod::fluidPressureOffset(tpStep, pointIndex), slipRate, pointIndex),
         TPMethod::fluidPressureSlope(tpStep, pointIndex),
         slipRate,
@@ -871,10 +915,8 @@ class RateAndState {
    * holds the pressure of a shear heating.
    */
   template <typename S, common::RangeType Type>
-  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S stickAt(const RateAndStateStep<Cfg, Type>& step,
-                                                            real pressureOffset,
-                                                            S slipRate,
-                                                            std::uint32_t pointIndex) {
+  SEISSOL_HOSTDEVICE SEISSOL_ALWAYS_INLINE static S
+      stickAt(const Step<Type>& step, real pressureOffset, S slipRate, std::uint32_t pointIndex) {
     return (step.normalStressStick[pointIndex] - pressureOffset) -
            slipRate * step.etaNormal[pointIndex];
   }

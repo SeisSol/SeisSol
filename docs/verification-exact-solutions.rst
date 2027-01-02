@@ -140,12 +140,14 @@ The exact solutions
    radiation damping :math:`\eta V`, :math:`\eta = 1 / (1/Z_- + 1/Z_+)`, in an
    anisotropic medium a matrix, which couples the slip to the normal stress.
    It is integrated with steps far below the time step of the case, for linear
-   slip weakening (FL=16), with a forced rupture time, its proxy of thermal
-   pressurization (FL=1058) and its Prakash-Clifton regularization (FL=6), the
-   rate-and-state laws FL=3, 4, 7 and 103, with thermal pressurization or
-   without, and the imposed slip rates FL=33 and 34. The friction laws follow
-   :doc:`dynamic-rupture` and :doc:`slip-rate-on-dr` and the publications they
-   point to, not the code they are meant to check.
+   slip weakening (FL=16), with a forced rupture time, and its proxy of thermal
+   pressurization (FL=1058), both with a nonlinear radiation damping or
+   without, for the rate-and-state laws FL=3, 4, 7 and 103, for all of these
+   with the Prakash-Clifton regularization or without, for all but the proxy
+   with thermal pressurization or without, and for the imposed slip rates FL=33
+   and 34. The friction laws follow :doc:`dynamic-rupture` and
+   :doc:`slip-rate-on-dr` and the publications they point to, not the code they
+   are meant to check.
 
    In an anelastic medium (:doc:`attenuation`), the shear modulus relaxes as
    :math:`M(s) = \mu_U (1 - \sum_l Y_l \omega_l / (s + \omega_l))` for the
@@ -238,10 +240,23 @@ Case                                                   What it adds
 ====================================================== =========================================================
 ``fault1d-lsw-oblique-*``                              a turned fault (``fault1d-dip60``, ``-dip30``, ``-flat``)
 ``fault1d-rs-fvw-tp-dip30``                            rate and state with thermal pressurization on it
+``fault1d-rs-fvw-tp-equal-diffusivities``              thermal pressurization with one diffusivity for the heat
+                                                       and the fluid
 ``fault1d-lsw-traction``, ``-traction-*``              the stresses as tractions along the strike and the dip
 ``fault1d-lsw-unstressed``                             a fault without strength and traction at the start
-``fault1d-anisotropic-lsw-regularized``                the Prakash-Clifton regularization where the slip changes
-                                                       the normal stress
+``fault1d-*-damping``                                  nonlinear radiation damping: slip weakening, in tilted,
+                                                       anelastic and porous media as well, its proxy of thermal
+                                                       pressurization, and its Prakash-Clifton regularization
+``fault1d-lsw-tp``, ``fault1d-lsw-tp-damping``         slip weakening with thermal pressurization, alone and
+                                                       next to the nonlinear radiation damping
+``fault1d-lsw-bimaterial-tp``                          the Prakash-Clifton regularization with it
+``fault1d-*-regularized``                              the Prakash-Clifton regularization with the other laws: the
+                                                       proxy of thermal pressurization, the aging and the slip
+                                                       law under a nucleation that takes compression away, and
+                                                       the other two with thermal pressurization, also in a
+                                                       porous medium
+``fault1d-anisotropic-lsw-regularized``, ``-lsw-tp``,  a slip that changes the normal stress, which the
+``-rs-aging-regularized``                              regularized strength and the pressurized one follow
 ``fault1d-lsw-lts``, ``fault1d-rs-fvw-tp-lts``         local time stepping (``fault1d-lts``)
 ``fault1d-lsw-relabel``, ``fault1d-rs-fvw-tp-relabel`` other faces of the cells (``fault1d-relabel``)
 ``fault1d-viscoelastic-*``                             anelastic media (``fault1d-long``): slip weakening,
@@ -267,10 +282,13 @@ Case                                        FL     What it adds
 ``fault2d-antiplane-rs-fvw-tp``             103    thermal pressurization
 ``fault2d-antiplane-lsw-bimaterial``        6      the Prakash-Clifton regularization
 ``fault2d-antiplane-lsw-tpapprox``          1058   the proxy of thermal pressurization
+``fault2d-antiplane-lsw-tp``                16     slip weakening with thermal pressurization
 ``fault2d-antiplane-lsw-healing``           16     instantaneous healing
 ``fault2d-antiplane-imposed-*``             33, 34 an imposed slip that runs out along y
 ``fault2d-inplane``                         16     a spontaneous in-plane rupture
 ``fault2d-inplane-supershear``              16     its transition to supershear
+``fault2d-inplane-normal-*``                16     the first one with the normal stress of a
+                                                   face as a whole
 ``fault2d-antiplane-relabel``               16     other faces of the cells
 ``fault2d-antiplane-surface``               16     a rupture that breaks a free surface
 ``fault2d-antiplane-cross``                 16     two faults that cross

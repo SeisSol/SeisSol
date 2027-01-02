@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <utils/logger.h>
 #include <vector>
@@ -131,12 +132,7 @@ class ReceiverOutput {
   seissol::geometry::MeshReader* meshReader_{nullptr};
   const seissol::initializer::parameters::DRParameters* drParameters_{nullptr};
   ::seissol::initializer::StorageBackmap<1>* faceToLtsMap_{nullptr};
-
-  bool printRSFWarning_{false};
 };
-
-template <typename Derived>
-class RateAndStateImpl;
 
 /**
   The output of the on-fault receivers of a friction law `Derived` (CRTP). `Derived` provides
@@ -175,7 +171,6 @@ class ReceiverOutputImpl : public ReceiverOutput {
     /// where the time of the output lies within its time step, from 0 at the start to 1 at the
     /// end; the friction state gets interpolated with it
     double positionInStep{1};
-    bool* printWarning{nullptr};
 
     std::size_t index{};
     std::size_t faceId{};
@@ -192,10 +187,17 @@ class ReceiverOutputImpl : public ReceiverOutput {
     /// the pore pressure of the shear zone with thermal pressurization, negative like a compression
     double fluidPressure{};
 
+    /// the normal stress and the pore pressure of the waves together, as the value that their fit
+    /// over the face has at the point, if the strength takes one (see friction_law::StrengthFit)
+    std::optional<double> fitOfWaves;
+
     /// The normal stress that the friction acts on, negative in compression: the total one, of
     /// which the pore pressure of the medium and that of the shear zone take a part (as in the
-    /// friction laws).
+    /// friction laws, see friction_law::computeStrengthNormalStress).
     [[nodiscard]] double effectiveNormalStress() const {
+      if (fitOfWaves.has_value()) {
+        return iniNormalTraction + iniPorePressure + fitOfWaves.value() - fluidPressure;
+      }
       return transientNormalTraction + iniNormalTraction + transientPorePressure + iniPorePressure -
              fluidPressure;
     }
@@ -307,8 +309,13 @@ class ReceiverOutputImpl : public ReceiverOutput {
   double computeLocalStrengthSlope(LocalInfo<Cfg>& /*local*/) {
     return 0.0;
   }
+  /// The pore pressure of the thermal pressurization, which the friction takes off the normal
+  /// stress.
   template <typename Cfg>
-  double computeFluidPressure(LocalInfo<Cfg>& /*local*/) {
+  double computeFluidPressure(LocalInfo<Cfg>& local) {
+    if (drParameters_->isThermalPressureOn) {
+      return stateAt<LTSThermalPressurization::Pressure>(local, local.gpIndex);
+    }
     return 0.0;
   }
   template <typename Cfg>
@@ -316,16 +323,9 @@ class ReceiverOutputImpl : public ReceiverOutput {
     return 0.0;
   }
   template <typename Cfg>
-  void outputSpecifics(const std::shared_ptr<ReceiverOutputData>& data,
-                       const LocalInfo<Cfg>& local,
-                       size_t outputSpecifics,
-                       size_t receiverIdx) {}
-  template <typename Cfg>
   void adjustRotatedUpdatedStress(const LocalInfo<Cfg>& /*local*/,
                                   std::array<double, 6>& /*rotatedUpdatedStress*/,
                                   const std::array<double, 6>& /*rotatedStress*/) {}
-  template <typename Cfg>
-  void handleNonConvergence(LocalInfo<Cfg>& local) {}
 
   protected:
   template <typename Cfg>
@@ -338,11 +338,11 @@ class ReceiverOutputImpl : public ReceiverOutput {
   template <typename Cfg>
   void computeLocalStresses(LocalInfo<Cfg>& local);
   /// The tractions after the friction solve and the slip rate along (tangent1, tangent2), from the
-  /// strength and its slope by the normal traction; the friction laws whose slip rate does not
-  /// follow from the strength alone provide their own. A fault that holds has a slip rate of
-  /// exactly zero.
+  /// strength and its slope by the normal traction, and from the nonlinear radiation damping if the
+  /// parameters turn it on; the friction laws whose slip rate does not follow from the strength
+  /// alone provide their own. A fault that holds has a slip rate of exactly zero.
   template <typename Cfg>
-  static void updateLocalTractions(LocalInfo<Cfg>& local, double strength, double strengthSlope);
+  void updateLocalTractions(LocalInfo<Cfg>& local, double strength, double strengthSlope);
   /// Sets the slip rate along (tangent1, tangent2), and the tractions and the fault-normal velocity
   /// that it leaves of the Godunov state.
   template <typename Cfg>
@@ -366,11 +366,9 @@ class ReceiverOutputImpl : public ReceiverOutput {
                                       const std::array<double, 3>& dip);
 
   private:
-  // only the CRTP subclass `Derived` constructs this base, directly or through the output of the
-  // rate-and-state friction laws in between
+  // only the CRTP subclass `Derived` constructs this base
   ReceiverOutputImpl() = default;
   friend Derived;
-  friend class RateAndStateImpl<Derived>;
 
   /**
    * The output of one point, for the faces in the configuration `Cfg`; the faces of other

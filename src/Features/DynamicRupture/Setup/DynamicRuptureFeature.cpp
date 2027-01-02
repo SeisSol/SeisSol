@@ -8,13 +8,14 @@
 #include "DynamicRuptureFeature.h"
 
 #include "Alignment.h"
-#include "Core/Common/BasicTypedefs.h"
+#include "Core/Common/BasicTypedefs.h" // IWYU pragma: keep
 #include "Core/Geometry/MeshReader.h"
 #include "Core/IO/Instance/Checkpoint/CheckpointManager.h"
 #include "Core/Kernels/GlobalDataStore.h"
 #include "Core/Memory/Descriptor/Faces.h"
 #include "Core/Memory/Descriptor/LTS.h"
 #include "Core/Memory/Tree/Layer.h"
+#include "Core/Monitoring/RunSummary.h"
 #include "Core/Parallel/MPI.h"
 #include "Core/Run/Context.h"
 #include "Core/TimeStepping/Feature.h"
@@ -84,13 +85,22 @@ DynamicRuptureFeature::DynamicRuptureFeature(
     std::size_t copyCount,
     GlobalDataStore& globalData,
     double endTime)
-    : parameters_(std::make_shared<seissol::initializer::parameters::DRParameters>(parameters)),
+    : modules_(run.modules()),
+      parameters_(std::make_shared<seissol::initializer::parameters::DRParameters>(parameters)),
       energies_(storage_, globalData, outputs.stop), copyCount_(copyCount),
       combineThreshold_(run.env().getOptional<std::size_t>("ICCOMBINE_DR")) {
   logInfo() << "Initialize Friction Model";
   logInfo() << "Friction law:" << misc::frictionLawName(parameters_->frictionLawType) << "("
             << static_cast<int>(parameters_->frictionLawType) << ")";
   logInfo() << "Thermal pressurization:" << (parameters_->isThermalPressureOn ? "on" : "off");
+  logInfo() << "Nonlinear radiation damping:" << (parameters_->isNonlinearDampingOn ? "on" : "off");
+  logInfo() << "Prakash-Clifton regularization:"
+            << (parameters_->isPrakashCliftonOn ? "on" : "off");
+  if (parameters_->frictionTimeRule ==
+      seissol::initializer::parameters::FrictionTimeRule::Collocation) {
+    logInfo() << "The slip rate is a polynomial in time;" << parameters_->frictionTimeSweeps
+              << "sweeps over the time points of a step find it.";
+  }
 
   // the variables of the faces, their initial state and the friction law, as the friction law of
   // the parameters has them; the faults come from the mesh, their parameters from their files
@@ -206,6 +216,12 @@ void DynamicRuptureFeature::initOutputs(const solver::OutputSetup& setup) {
     output_->setLtsData(setup.cells, setup.backmap, storage_);
     output_->setBackupTimeStamp(setup.backupTimeStamp);
     output_->init();
+    if (storage_.has<LTSRateAndState::UnconvergedSlipRates>()) {
+      convergence_.emplace(modules_, *parameters_, setup.mesh, storage_);
+    }
+    cohesiveZone_.emplace(modules_, setup.mesh, storage_, setup.simulationCount);
+    // (a restart loads its checkpoint later: the faults are in the state before the rupture)
+    cohesiveZone_->expect(*parameters_);
   }
 }
 
@@ -218,6 +234,16 @@ void DynamicRuptureFeature::registerCheckpoint(
   checkpoint.registerStorage(
       "dynrup", storage_, seissol::initializer::faceIdentifiers(cells, storage_, copyCount_));
   descriptor_->registerCheckpointVariables(checkpoint, storage_);
+}
+
+void DynamicRuptureFeature::summarize(monitoring::RunSummary& summary) {
+  if (convergence_.has_value()) {
+    summary["faults"]["unconverged"] = convergence_->summary();
+  }
+  if (cohesiveZone_.has_value()) {
+    summary["faults"]["expectedCohesiveZone"] = cohesiveZone_->expected();
+    summary["faults"]["cohesiveZone"] = cohesiveZone_->summary();
+  }
 }
 
 } // namespace seissol::dr

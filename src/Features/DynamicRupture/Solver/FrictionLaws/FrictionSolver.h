@@ -14,6 +14,7 @@
 #include "Core/Parallel/Runtime/Stream.h"
 #include "Features/DynamicRupture/DRParameters.h"
 #include "Features/DynamicRupture/Misc.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/StrengthFit.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "Features/DynamicRupture/Typedefs.h"
 #include "GeneratedCode/init.h"
@@ -34,11 +35,19 @@ class FrictionSolver {
   public:
   virtual ~FrictionSolver() = default;
 
-  /// The sub-steps of a time step, as computeDeltaT() makes them: the distances (s) between the
-  /// time points at which the friction is solved, the first one from the start of the step on. The
-  /// last one reaches to the end of the step.
+  /// The sub-steps of a time step, as computeDeltaT() makes them.
   struct FrictionTime {
+    /// The distances (s) between the time points at which the friction is solved, the first one
+    /// from the start of the step on. The last one reaches to the end of the step.
     std::vector<double> deltaT;
+    /// For the slip rate as the polynomial through its values at the time points (see
+    /// FrictionTimeRule::Collocation), the times (s, from the start of the step on) that the slip
+    /// is needed at: the time points, and the end of the step.
+    std::vector<double> slipTimes;
+    /// The slip that the slip rate of the time point j adds to the one at the start of the step, up
+    /// to the time i of slipTimes and per slip rate (s), in slipIntegrals[i * misc::TimeSteps + j]:
+    /// the integral of the polynomial that is 1 at the time point j and 0 at the others.
+    std::vector<double> slipIntegrals;
   };
 
   virtual void setupLayer(DynamicRupture::Layer& layerData,
@@ -72,7 +81,8 @@ class FrictionSolver {
 
 /**
  * What all friction solvers of the configuration `Cfg` keep: the parameters of the friction laws in
- * its reals, and the weights of the points of a face.
+ * its reals, the weights of the points of a face, and the fit of the normal stress over it that the
+ * strength takes.
  */
 template <typename Cfg>
 class FrictionSolverImpl : public FrictionSolver {
@@ -86,11 +96,15 @@ class FrictionSolverImpl : public FrictionSolver {
   /// outlive the solver, and allocates what else the solver needs.
   virtual void allocateAuxiliaryMemory(GlobalData<Cfg>* globalData) {
     spaceWeights_ = globalData->*init::quadweights<Cfg>::PoolMember;
+    strengthFit_ = strengthFit<Cfg>(*globalData,
+                                    drParameters_.strengthNormalStress,
+                                    drParameters_.strengthNormalStressWeightExponent);
   }
 
   protected:
   FrictionLawParameters<Real<Cfg>> drParameters_;
   const real* __restrict spaceWeights_{};
+  StrengthFit<Cfg> strengthFit_{};
 };
 
 /// Creates a friction solver for the configuration with the given id.

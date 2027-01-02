@@ -299,4 +299,41 @@ TEST_CASE("Module: synchronization points besides those of the interval" *
   check(resumed.times, {1.75, 2});
 }
 
+/// A module that takes part in the synchronization points of the others.
+class FollowingModule : public seissol::Module {
+  public:
+  std::vector<double> times;
+
+  explicit FollowingModule(Modules& modules) {
+    followSyncPoints();
+    modules.registerHook(*this, ModuleHook::SynchronizationPoint);
+  }
+
+  void syncPoint(double time) override { times.push_back(time); }
+};
+
+TEST_CASE("A module follows the synchronization points of others and adds none" *
+          doctest::test_suite("modules")) {
+  Modules modules;
+  FollowingModule follower(modules);
+  SyncOnlyModule leader(modules, 2);
+
+  constexpr double Tolerance = 1e-14;
+  modules.callSimulationStartHook({});
+  // not at the start
+  CHECK(modules.callSyncHook(0, Tolerance, false) == AbsApprox(2));
+  CHECK(follower.times.empty());
+
+  CHECK(modules.callSyncHook(2, Tolerance, false) == AbsApprox(4));
+  CHECK(modules.callSyncHook(4, Tolerance, false) == AbsApprox(6));
+  CHECK(follower.times == std::vector<double>{2, 4});
+  CHECK(leader.time == AbsApprox(4));
+
+  // at the end of the run, once
+  modules.callSyncHook(5, Tolerance, true);
+  modules.callSyncHook(5, Tolerance, true);
+  CHECK(follower.times == std::vector<double>{2, 4, 5});
+  CHECK(leader.time == AbsApprox(5));
+}
+
 } // namespace seissol::unit_test

@@ -12,12 +12,13 @@
 #include "Core/Common/Real.h"
 #include "Core/Memory/Tree/Layer.h"
 #include "Core/Numerical/VectorMath.h"
-#include "Features/DynamicRupture/Misc.h"
 #include "Features/DynamicRupture/Physics/Dual.h"
 #include "Features/DynamicRupture/Physics/RateAndStateCommon.h"
+#include "Features/DynamicRupture/Physics/SteadyStateFriction.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawContext.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionLawData.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
+#include "Features/DynamicRupture/Solver/FrictionLaws/NormalStress.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/RateAndState.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 
@@ -28,10 +29,14 @@ namespace seissol::dr::friction_law {
 /// Rate-and-state friction with fast velocity weakening, once for the host and the device: while
 /// the fault slips, the state variable (without a unit) approaches its steady state, in which the
 /// friction coefficient falls towards muW above the slip rate srW. `TPMethod` is the thermal
-/// pressurization (NoTP, ThermalPressurization).
-template <typename Cfg, typename TPMethod>
+/// pressurization (NoTP, ThermalPressurization), and `NormalStressT` how the strength follows the
+/// normal stress (ImmediateNormalStress, RegularizedNormalStress).
+template <typename Cfg, typename TPMethod, typename NormalStressT = ImmediateNormalStress<Cfg>>
 class FastVelocityWeakeningLaw
-    : public RateAndState<Cfg, FastVelocityWeakeningLaw<Cfg, TPMethod>, TPMethod> {
+    : public RateAndState<Cfg,
+                          FastVelocityWeakeningLaw<Cfg, TPMethod, NormalStressT>,
+                          TPMethod,
+                          NormalStressT> {
   public:
   using real = Real<Cfg>;
 
@@ -87,20 +92,16 @@ class FastVelocityWeakeningLaw
                           real timeIncrement,
                           S localSlipRate) {
     using vmath::expm1;
-    using vmath::log;
-    const real localMuW = parameters.muW[pointIndex];
-    const real localSrW = parameters.srW[pointIndex];
     const real localA = parameters.a[pointIndex];
     const real localSl0 = parameters.sl0[pointIndex];
 
-    // low-velocity steady state friction coefficient
-    const S lowVelocityFriction =
-        rs::positivePart(parameters.f0[pointIndex] -
-                         (parameters.b[pointIndex] - localA) * log(localSlipRate / parameters.sr0));
-    const S steadyStateFrictionCoefficient =
-        localMuW +
-        (lowVelocityFriction - localMuW) /
-            eighthRoot(static_cast<real>(1.0) + misc::power<8>(localSlipRate / localSrW));
+    const rs::FlashHeatingCurve<real> steadyStateFriction{.a = localA,
+                                                          .b = parameters.b[pointIndex],
+                                                          .sr0 = parameters.sr0,
+                                                          .f0 = parameters.f0[pointIndex],
+                                                          .srW = parameters.srW[pointIndex],
+                                                          .muW = parameters.muW[pointIndex]};
+    const S steadyStateFrictionCoefficient = steadyStateFriction(localSlipRate);
     // TODO: check again, if double precision is necessary here (earlier, there were cancellation
     // issues)
     // stated over V / (2 V_0) rather than under 2 V_0 / V: the reciprocal's derivative is
@@ -206,11 +207,19 @@ class FastVelocityWeakeningLaw
 
   /**
    * Resample the change of the state variable over the step, so that the state variable lies in the
-   * same polynomial space as the degrees of freedom (see resample), and add it.
+   * same polynomial space as the degrees of freedom (see resample), and add it; or add it as it is
+   * with stateresampling = 'none'.
    */
   template <common::RangeType Type>
   SEISSOL_HOSTDEVICE static void resampleStateVar(FrictionLawContext<Cfg, Type>& ctx) {
     const auto ltsFace = ctx.ltsFace;
+    if (!ctx.data->drParameters.resampleState) {
+      forEachPoint(ctx, [&](std::uint32_t pointIndex) {
+        ctx.data->stateVariable[ltsFace][pointIndex] += ctx.stateVariableBuffer[pointIndex];
+      });
+      return;
+    }
+
     alignas(pointAlignment<Cfg, Type>()) PointValues<Cfg, Type> resampledDeltaStateVar{};
     resample(ctx, ctx.stateVariableBuffer, resampledDeltaStateVar);
 

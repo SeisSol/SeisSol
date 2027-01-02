@@ -13,11 +13,13 @@
 #include "Core/Geometry/FaceTransform.h"
 #include "Core/Geometry/MeshReader.h"
 #include "DataTypes.h"
+#include "Features/DynamicRupture/Misc.h"
 #include "GeneratedCode/tensor.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -108,6 +110,23 @@ template <typename Cfg>
 PlusMinusBasisFunctions getPlusMinusBasisFunctions(const CoordinateT& pointCoords,
                                                    const geometry::CellTransform& plusTransform,
                                                    const geometry::CellTransform& minusTransform);
+
+/**
+ * @brief The values that the fit of the normal stress has at the corners of a face, as functions of
+ * the degrees of freedom of the two cells: one entry per corner of the face @p side of the plus
+ * cell.
+ *
+ * The strength takes the normal stress from this fit (see friction_law::StrengthFit), with
+ * @p weightExponent for the weight of the points. There are no entries if it takes the one at the
+ * point, with @p choice or in the configuration `Cfg`.
+ */
+template <typename Cfg>
+std::vector<PlusMinusBasisFunctions>
+    getStrengthFitFunctions(misc::StrengthNormalStress choice,
+                            std::uint32_t weightExponent,
+                            std::size_t side,
+                            const geometry::CellTransform& plusTransform,
+                            const geometry::CellTransform& minusTransform);
 
 double computeTriangleArea(ExtTriangle& triangle);
 

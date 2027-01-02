@@ -32,7 +32,8 @@
 #include "Features/DynamicRupture/Output/NoFault.h"
 #include "Features/DynamicRupture/Output/OutputAux.h"
 #include "Features/DynamicRupture/Output/RateAndState.h"
-#include "Features/DynamicRupture/Output/RateAndStateThermalPressurization.h"
+#include "Features/DynamicRupture/Physics/FaultStrength.h"
+#include "Features/DynamicRupture/Physics/NonlinearDamping.h"
 #include "Features/DynamicRupture/Solver/FrictionLaws/FrictionSolverCommon.h"
 #include "Features/DynamicRupture/Solver/Storage.h"
 #include "GeneratedCode/general/kernel.h"
@@ -56,6 +57,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -75,14 +77,20 @@ void ReceiverOutput::setLtsData(LTS::Storage& userWpStorage,
 }
 
 std::vector<std::size_t> ReceiverOutput::getOutputVariables() const {
-  return {drStorage_->info<DynamicRupture::StressSourceInFaultCS>().index,
-          drStorage_->info<DynamicRupture::Mu>().index,
-          drStorage_->info<DynamicRupture::RuptureTime>().index,
-          drStorage_->info<DynamicRupture::AccumulatedSlipMagnitude>().index,
-          drStorage_->info<DynamicRupture::PeakSlipRate>().index,
-          drStorage_->info<DynamicRupture::DynStressTime>().index,
-          drStorage_->info<DynamicRupture::Slip1>().index,
-          drStorage_->info<DynamicRupture::Slip2>().index};
+  std::vector<std::size_t> variables{
+      drStorage_->info<DynamicRupture::StressSourceInFaultCS>().index,
+      drStorage_->info<DynamicRupture::Mu>().index,
+      drStorage_->info<DynamicRupture::RuptureTime>().index,
+      drStorage_->info<DynamicRupture::AccumulatedSlipMagnitude>().index,
+      drStorage_->info<DynamicRupture::PeakSlipRate>().index,
+      drStorage_->info<DynamicRupture::DynStressTime>().index,
+      drStorage_->info<DynamicRupture::Slip1>().index,
+      drStorage_->info<DynamicRupture::Slip2>().index};
+  if (drParameters_->isThermalPressureOn) {
+    variables.push_back(drStorage_->info<LTSThermalPressurization::Temperature>().index);
+    variables.push_back(drStorage_->info<LTSThermalPressurization::Pressure>().index);
+  }
+  return variables;
 }
 
 template <typename Derived>
@@ -336,7 +344,6 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
     local.state = outputData.get();
     local.time = time;
     local.positionInStep = positionInStep;
-    local.printWarning = &this->printRSFWarning_;
 
     local.waveSpeedsPlus =
         &local.layer->template var<DynamicRupture::WaveSpeedsPlus>()[local.ltsId];
@@ -401,10 +408,8 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         transform.stressGlbToDipStrikeAligned.data();
     alignAlongDipAndStrikeKernel.reducedFaceAlignedMatrix = transform.stressFaceAlignedToGlb.data();
 
-    for (const auto pointId : topology.pointsOf(faceId)) {
-      const auto& outPoint = topology.points[pointId];
-      const auto& basisFunctions = outPoint.basisFunctions;
-
+    // the values of both sides of the fault with these basis functions, for all fused simulations
+    const auto evaluateSides = [&](const PlusMinusBasisFunctions& basisFunctions) {
       kernel.Q = runtime::init::Q::view(Variant, dofsPlus);
       kernel.basisFunctionsAtPoint =
           runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.plusSide.data());
@@ -416,6 +421,34 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
           runtime::init::basisFunctionsAtPoint::view(Variant, basisFunctions.minusSide.data());
       kernel.QAtPoint = runtime::init::QAtPoint::view(Variant, faceAlignedValuesMinus);
       kernel.execute(Variant);
+    };
+    // the values of the simulation `local` stands for
+    const auto takeSimulation = [&] {
+      for (size_t j = 0; j < tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>]; ++j) {
+        local.faceAlignedValuesPlus[j] =
+            faceAlignedValuesPlus[j * Cfg::NumSimulations + local.fusedIndex];
+        local.faceAlignedValuesMinus[j] =
+            faceAlignedValuesMinus[j * Cfg::NumSimulations + local.fusedIndex];
+      }
+    };
+
+    // The fit that the strength takes, if it takes one, by its values at the corners of the face.
+    // The stresses are linear in the values of both sides, and so is their fit.
+    std::array<std::array<double, Face::NumVertices>, Cfg::NumSimulations> fitAtCorners{};
+    assert(outFace.strengthFit.empty() || outFace.strengthFit.size() == Face::NumVertices);
+    for (std::size_t corner = 0; corner < outFace.strengthFit.size(); ++corner) {
+      evaluateSides(outFace.strengthFit[corner]);
+      for (std::size_t i = 0; i < Cfg::NumSimulations; ++i) {
+        local.fusedIndex = i;
+        takeSimulation();
+        this->computeLocalStresses(local);
+        fitAtCorners[i][corner] = local.transientNormalTraction + local.transientPorePressure;
+      }
+    }
+
+    for (const auto pointId : topology.pointsOf(faceId)) {
+      const auto& outPoint = topology.points[pointId];
+      evaluateSides(outPoint.basisFunctions);
 
       local.nearestGpIndex = static_cast<int>(outPoint.nearestGpIndex);
       local.nearestInternalGpIndex = static_cast<int>(outPoint.nearestInternalGpIndex);
@@ -424,6 +457,11 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
         local.index = i;
         // the simulation among the fused ones of the copy of the face
         local.fusedIndex = outputData->receivers[i].simIndex % Cfg::NumSimulations;
+        if (!outFace.strengthFit.empty()) {
+          const auto& atCorners = fitAtCorners[local.fusedIndex];
+          local.fitOfWaves = std::inner_product(
+              atCorners.begin(), atCorners.end(), outPoint.cornerWeights.begin(), 0.0);
+        }
 
         assert(outputData->receivers[i].isInside == true &&
                "a receiver is not within any tetrahedron adjacent to a fault");
@@ -455,15 +493,7 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
                                 static_cast<real>(local.time));
         local.fluidPressure = derived().computeFluidPressure(local);
 
-        for (size_t j = 0; j < tensor::QAtPoint<Cfg>::Shape[seissol::multisim::BasisDim<Cfg>];
-             ++j) {
-          local.faceAlignedValuesPlus[j] =
-              faceAlignedValuesPlus[j * Cfg::NumSimulations + local.fusedIndex];
-          local.faceAlignedValuesMinus[j] =
-              faceAlignedValuesMinus[j * Cfg::NumSimulations + local.fusedIndex];
-        }
-
-        derived().handleNonConvergence(local);
+        takeSimulation();
 
         this->computeLocalStresses(local);
         const double strength = derived().computeLocalStrength(local);
@@ -598,7 +628,13 @@ std::function<void(std::size_t)> ReceiverOutputImpl<Derived>::faultOutputHandler
 
           slipVectors(DirectionID::Dip, level, i) = sin1t * slip1 + cos1t * slip2;
         }
-        derived().outputSpecifics(outputData, local, level, i);
+
+        auto& tpVariables = std::get<VariableID::ThermalPressurizationVariables>(outputData->vars);
+        if (tpVariables.isActive && drParameters_->isThermalPressureOn) {
+          tpVariables(TPID::Temperature, level, i) =
+              stateAt<LTSThermalPressurization::Temperature>(local, local.gpIndex);
+          tpVariables(TPID::Pressure, level, i) = local.fluidPressure;
+        }
       }
     }
   };
@@ -740,27 +776,43 @@ void ReceiverOutputImpl<Derived>::updateLocalTractions(LocalInfo<Cfg>& local,
   const auto component2 = local.iniTraction2 + local.faceAlignedStress13;
   const auto tracEla = misc::magnitude(component1, component2);
 
-  if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
-    // the very solve the friction laws run, in their precision, so the reconstruction cannot drift
-    // away from it: with an anisotropic impedance the slip is not parallel to the trial traction,
-    // and the strength follows the fault-normal traction, which follows the slip rate
+  // the very solve the friction laws run, in their precision, so the reconstruction cannot drift
+  // away from it
+  const auto solveAndApply = [&](const auto& damping) {
     const auto& impAndEta =
         local.layer->template var<DynamicRupture::ImpAndEta>(Cfg())[local.ltsId];
     const auto& impedanceMatrices =
         local.layer->template var<DynamicRupture::ImpedanceMatrices>(Cfg())[local.ltsId];
 
     friction_law::common::SlipRateSolution<Cfg> solution{};
-    friction_law::common::solveSlipRate<Cfg>(impAndEta,
-                                             impedanceMatrices,
-                                             static_cast<Real<Cfg>>(component1),
-                                             static_cast<Real<Cfg>>(component2),
-                                             static_cast<Real<Cfg>>(tracEla),
-                                             static_cast<Real<Cfg>>(strength),
-                                             static_cast<Real<Cfg>>(strengthSlope),
-                                             solution);
+    friction_law::common::solveSlipRate<Cfg>(
+        impAndEta,
+        impedanceMatrices,
+        static_cast<Real<Cfg>>(component1),
+        static_cast<Real<Cfg>>(component2),
+        static_cast<Real<Cfg>>(tracEla),
+        friction_law::FaultStrength<Real<Cfg>>{.atRest = static_cast<Real<Cfg>>(strength),
+                                               .slope = static_cast<Real<Cfg>>(strengthSlope)},
+        damping,
+        solution);
 
     applySlipRate(
         local, solution.slipRate * solution.direction1, solution.slipRate * solution.direction2);
+  };
+
+  if (drParameters_->isNonlinearDampingOn) {
+    const auto* const stress =
+        local.layer->template var<LTSNonlinearDamping::DampingStress>(Cfg())[local.ltsId];
+    const auto* const slipRate =
+        local.layer->template var<LTSNonlinearDamping::DampingSlipRate>(Cfg())[local.ltsId];
+    solveAndApply(friction_law::nrd::Damping<Real<Cfg>>{
+        stress[local.gpIndex],
+        slipRate[local.gpIndex],
+        static_cast<Real<Cfg>>(drParameters_->dampingExponent)});
+  } else if constexpr (model::MaterialOf<Cfg>::Type == model::MaterialType::Anisotropic) {
+    // with an anisotropic impedance, the slip is not parallel to the trial traction, and the
+    // strength follows the fault-normal traction, which follows the slip rate
+    solveAndApply(friction_law::nrd::NoDamping{});
   } else {
     if (tracEla > std::abs(strength)) {
       local.updatedTraction1 =
@@ -939,6 +991,5 @@ template class ReceiverOutputImpl<LinearSlipWeakening>;
 template class ReceiverOutputImpl<LinearSlipWeakeningBimaterial>;
 template class ReceiverOutputImpl<NoFault>;
 template class ReceiverOutputImpl<RateAndState>;
-template class ReceiverOutputImpl<RateAndStateThermalPressurization>;
 
 } // namespace seissol::dr::output
